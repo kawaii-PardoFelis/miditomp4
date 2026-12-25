@@ -25,6 +25,18 @@
       <button type="button" id="updateNowBtn" class="update-banner-btn">更新</button>
       <button type="button" id="updateDismissBtn" class="update-banner-close" aria-label="閉じる"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
+    <div class="install-banner" id="installBanner" role="region" aria-label="ホーム画面に追加" hidden>
+      <div class="install-banner-row">
+        <svg class="install-banner-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8M8 12h8"/></svg>
+        <span class="install-banner-text" id="installBannerText">ホーム画面に追加すると全画面・オフラインで使えます</span>
+        <button type="button" id="installActionBtn" class="update-banner-btn">追加</button>
+        <button type="button" id="installDismissBtn" class="update-banner-close" aria-label="閉じる"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div class="install-guide" id="installGuide" hidden>
+        <ol class="install-steps" id="installSteps"></ol>
+        <p class="install-note" id="installNote" hidden></p>
+      </div>
+    </div>
     <div class="tabs" role="tablist">
       <button type="button" role="tab" id="tabMidi" class="tab active" aria-selected="true" aria-controls="panelMidi">MIDI</button>
       <button type="button" role="tab" id="tabChop" class="tab" aria-selected="false" aria-controls="panelChop">CHOP</button>
@@ -127,6 +139,7 @@
       <div id="pwaRow" class="pwa-settings" hidden>
         <p class="roll-hint" id="pwaStatus"></p>
         <div class="pwa-actions">
+          <button type="button" id="installAppBtn" class="text-btn" hidden>ホーム画面に追加</button>
           <button type="button" id="checkUpdateBtn" class="text-btn">更新を確認</button>
           <button type="button" id="reloadCacheBtn" class="text-btn">キャッシュを消して再読み込み</button>
         </div>

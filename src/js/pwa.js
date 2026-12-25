@@ -1,4 +1,4 @@
-import { $, log } from './util.js';
+import { $, isIOS, log } from './util.js';
 import { state } from './state.js';
 import { APP_NAME, APP_VERSION, getAppBuild } from './settings.js';
 
@@ -12,12 +12,172 @@ import { APP_NAME, APP_VERSION, getAppBuild } from './settings.js';
 //   - 動画を読み込み済みなら作業を消さないよう上部に更新バナーを出す
 
 const CHECK_INTERVAL_MS = 30 * 1000;
+const INSTALL_DISMISSED_KEY = 'miditomp4.pwaInstallDismissed.v1';
 
 let registration = null;
 let waitingWorker = null;
 let shouldReload = false;
 let reloading = false;
 let lastCheckAt = 0;
+let deferredInstallPrompt = null;
+
+function isStandaloneMode() {
+  return Boolean(
+    window.matchMedia?.('(display-mode: standalone)')?.matches
+    || navigator.standalone === true
+  );
+}
+
+function isInstallDismissed() {
+  try {
+    return localStorage.getItem(INSTALL_DISMISSED_KEY) === '1';
+  } catch (_) {
+    return false;
+  }
+}
+
+function setInstallDismissed(val) {
+  try {
+    if (val) localStorage.setItem(INSTALL_DISMISSED_KEY, '1');
+    else localStorage.removeItem(INSTALL_DISMISSED_KEY);
+  } catch (_) {
+    // 保存できない環境ではそのまま
+  }
+}
+
+// 線の SVG アイコン（手順表示用）
+const SHARE_ICON_SVG = '<svg class="inline-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M6 13v7h12v-7"/></svg>';
+const PLUS_ICON_SVG = '<svg class="inline-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8M8 12h8"/></svg>';
+const MENU_ICON_SVG = '<svg class="inline-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.4" fill="currentColor" stroke="none"/></svg>';
+
+function renderInstallGuide() {
+  const stepsEl = $('installSteps');
+  const noteEl = $('installNote');
+  if (!stepsEl) return;
+
+  if (isIOS) {
+    stepsEl.innerHTML = [
+      `<li>画面下の共有ボタン ${SHARE_ICON_SVG} をタップ</li>`,
+      `<li>「ホーム画面に追加」 ${PLUS_ICON_SVG} をタップ</li>`,
+      '<li>右上の「追加」をタップ</li>',
+    ].join('');
+    if (noteEl) {
+      noteEl.textContent = '※ GitHub アプリや X などのアプリ内ブラウザで開いている場合は、先に Safari で開き直してください。';
+      noteEl.hidden = false;
+    }
+  } else {
+    stepsEl.innerHTML = [
+      `<li>ブラウザ右上のメニュー ${MENU_ICON_SVG} をタップ</li>`,
+      '<li>「ホーム画面に追加」または「アプリをインストール」をタップ</li>',
+    ].join('');
+    if (noteEl) {
+      noteEl.textContent = '';
+      noteEl.hidden = true;
+    }
+  }
+}
+
+function updateInstallUI({ forceShow = false, openGuide = false } = {}) {
+  const banner = $('installBanner');
+  const actionBtn = $('installActionBtn');
+  const guide = $('installGuide');
+  const settingsBtn = $('installAppBtn');
+  if (!banner || !actionBtn) return;
+
+  if (isStandaloneMode()) {
+    banner.hidden = true;
+    if (guide) guide.hidden = true;
+    if (settingsBtn) settingsBtn.hidden = true;
+    return;
+  }
+
+  if (settingsBtn) settingsBtn.hidden = false;
+  actionBtn.textContent = deferredInstallPrompt ? '追加' : 'やり方';
+
+  if (forceShow || !isInstallDismissed()) {
+    banner.hidden = false;
+  }
+  if (openGuide && guide) {
+    renderInstallGuide();
+    guide.hidden = false;
+  }
+}
+
+async function triggerInstall(fromSettings = false) {
+  const guide = $('installGuide');
+  if (fromSettings) {
+    $('settingsPanel')?.querySelector('.submenu-close')?.click();
+  }
+  if (deferredInstallPrompt) {
+    const promptEvent = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    try {
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      if (choice?.outcome === 'accepted') {
+        const banner = $('installBanner');
+        if (banner) banner.hidden = true;
+        if (guide) guide.hidden = true;
+        log('PWA のホーム画面追加を受け付けました');
+      } else {
+        updateInstallUI();
+      }
+    } catch (_) {
+      updateInstallUI({ forceShow: true, openGuide: true });
+    }
+    return;
+  }
+
+  // beforeinstallprompt がない環境（iOS Safari 等）は手順を開閉する
+  if (fromSettings) {
+    updateInstallUI({ forceShow: true, openGuide: true });
+    return;
+  }
+  if (guide) {
+    renderInstallGuide();
+    guide.hidden = !guide.hidden;
+  }
+}
+
+function initInstallPrompt() {
+  renderInstallGuide();
+
+  $('installActionBtn')?.addEventListener('click', () => {
+    triggerInstall(false);
+  });
+
+  $('installDismissBtn')?.addEventListener('click', () => {
+    setInstallDismissed(true);
+    const banner = $('installBanner');
+    const guide = $('installGuide');
+    if (banner) banner.hidden = true;
+    if (guide) guide.hidden = true;
+  });
+
+  $('installAppBtn')?.addEventListener('click', () => {
+    triggerInstall(true);
+  });
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    updateInstallUI();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    setInstallDismissed(true);
+    const banner = $('installBanner');
+    const guide = $('installGuide');
+    const settingsBtn = $('installAppBtn');
+    if (banner) banner.hidden = true;
+    if (guide) guide.hidden = true;
+    if (settingsBtn) settingsBtn.hidden = true;
+    log('PWA としてホーム画面に追加されました');
+  });
+
+  updateInstallUI();
+}
 
 function normalizeVer(v) {
   return String(v || '').trim().replace(/\s+/g, '-');
@@ -184,6 +344,7 @@ export function initPWA() {
 
   if (pwaRow) pwaRow.hidden = false;
   setStatus('自動更新: 有効（オフライン対応）');
+  initInstallPrompt();
 
   $('updateNowBtn')?.addEventListener('click', () => {
     if (waitingWorker) {
