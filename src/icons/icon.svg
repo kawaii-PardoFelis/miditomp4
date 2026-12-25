@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#0b0b0b"/>
+  <rect x="32" y="32" width="448" height="448" rx="88" fill="#141414" stroke="#2e2e2e" stroke-width="8"/>
+  <!-- ピアノロール風のノート帯（左） -->
+  <g fill="#d6d6d6">
+    <rect x="96" y="136" width="120" height="32" rx="8"/>
+    <rect x="136" y="196" width="96" height="32" rx="8" opacity="0.72"/>
+    <rect x="96" y="256" width="144" height="32" rx="8"/>
+    <rect x="120" y="316" width="104" height="32" rx="8" opacity="0.72"/>
+  </g>
+  <!-- 動画の再生・反転モチーフ（右） -->
+  <path d="M296 154 L416 256 L296 358 Z" fill="none" stroke="#d6d6d6" stroke-width="24" stroke-linejoin="round"/>
+  <path d="M296 204 L360 256 L296 308 Z" fill="#d6d6d6"/>
+</svg>

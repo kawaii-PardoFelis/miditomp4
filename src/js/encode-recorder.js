@@ -1,0 +1,419 @@
+import { get2DContext, log, progressEl, sleep } from './util.js';
+import { computeFlips, computeReverses, createClipCursor } from './notes.js';
+import { scheduleAudioTimeline } from './audio.js';
+import { createEffectTimeline, describeEffect, drawSourceFrame } from './effects.js';
+import { createFlowInterpolator } from './flow.js';
+import { createMixer, describeInterpSettings } from './mix.js';
+
+// ---------------------------------------------------------------
+// MediaRecorder route
+// ---------------------------------------------------------------
+export async function generateWithMediaRecorder({
+  clips,
+  eventClips,
+  fps,
+  width,
+  height,
+  groups,
+  noteFrames,
+  flipMode,
+  reverseMode,
+  speedEase,
+  interpolate,
+  interpMode,
+  flowEngine = 'opencv',
+  mix = {},
+  effect,
+  playMode,
+  shortVideoMode,
+  freezeSeconds,
+  audioEnabled,
+  audioTimingMode,
+  lastMultiplier,
+  forceSimpleStart
+}) {
+  audioTimingMode = audioTimingMode || 'note';
+  freezeSeconds = Number(freezeSeconds) || 0;
+  forceSimpleStart = Boolean(forceSimpleStart);
+
+  if (typeof MediaRecorder === 'undefined') {
+    throw new Error('MediaRecorder未対応です。iOSのSafariで開いてください。');
+  }
+
+  log('MediaRecorderモードで生成します');
+  progressEl.textContent = 'ステップ3/3: 録画準備中...';
+
+  if (!Number.isFinite(fps) || fps < 1 || fps > 60) {
+    fps = 30;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+
+  canvas.style.position = 'fixed';
+  canvas.style.right = '0';
+  canvas.style.bottom = '0';
+  canvas.style.opacity = '0.01';
+  canvas.style.zIndex = '-1';
+
+  document.body.appendChild(canvas);
+
+  const ctx = get2DContext(canvas, '録画用キャンバス');
+
+  if (!canvas.captureStream) {
+    canvas.remove();
+    throw new Error('canvas.captureStream未対応です');
+  }
+
+  const flips = computeFlips(noteFrames.length, flipMode, groups);
+
+  const reverses = computeReverses(noteFrames.length, reverseMode, flips, groups);
+  if (reverses.some(Boolean)) log(`逆再生: ${reverses.filter(Boolean).length}/${reverses.length}イベント（${reverseMode}）`);
+  // 反転エフェクトのきっかけ: 左右反転しないモード（大島）では、順⇄逆の切り替わりで動かす
+  const fxSwitches = flipMode === 'none' ? reverses : flips;
+  log(describeEffect(effect, fxSwitches));
+
+  const cursor = createClipCursor({ clips, eventClips, playMode, shortVideoMode, noteFrames, reverses, interpolate, speedEase, mix, fps });
+  { const s = cursor.speedSummary(); if (s) log(s); }
+  const firstImage = cursor.firstImage();
+
+  // iOS対策: captureStream前に必ず1回描画しておく
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, width, height);
+
+  if (firstImage) {
+    ctx.save();
+
+    if (flips[0]) {
+      ctx.scale(-1, 1);
+      ctx.drawImage(firstImage, -width, 0, width, height);
+    } else {
+      ctx.drawImage(firstImage, 0, 0, width, height);
+    }
+
+    ctx.restore();
+  }
+
+  const captureFps = Math.max(1, Math.min(60, Math.round(fps)));
+  const videoStream = canvas.captureStream(captureFps);
+
+  if (!videoStream || videoStream.getVideoTracks().length === 0) {
+    canvas.remove();
+    throw new Error('映像ストリームを取得できませんでした');
+  }
+
+  let audioStream = null;
+  let audioCtx = null;
+  let osc = null;
+  let gain = null;
+
+  if (audioEnabled) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+
+    if (AC) {
+      try {
+        audioCtx = new AC();
+
+        if (audioCtx.state === 'suspended') {
+          const resumed = await Promise.race([
+            audioCtx.resume().then(() => true).catch(() => false),
+            sleep(1500).then(() => false)
+          ]);
+
+          if (!resumed) {
+            log('AudioContextの再開に時間がかかったため、音声なしで続行する可能性があります');
+          }
+        }
+
+        if (audioCtx.createMediaStreamDestination) {
+          osc = audioCtx.createOscillator();
+          gain = audioCtx.createGain();
+
+          osc.type = 'sine';
+          osc.frequency.value = 440;
+          gain.gain.value = 0;
+
+          osc.connect(gain);
+
+          const dest = audioCtx.createMediaStreamDestination();
+          gain.connect(dest);
+
+          osc.start();
+
+          audioStream = dest.stream;
+        } else {
+          log('AudioContextの録画ストリーム出力未対応のため音声なしになります');
+        }
+      } catch (e) {
+        log(`音声初期化失敗: ${e?.message || e}`);
+        audioCtx = null;
+        osc = null;
+        gain = null;
+        audioStream = null;
+      }
+    }
+  }
+
+  // オプティカルフロー補間（作れなければ null → クロスフェード）
+  // OpenCV.js の読み込みを待つので、録画を始める前に作る
+  const flowInterp = interpolate && interpMode === 'flow' ? await createFlowInterpolator(width, height, flowEngine, mix.flow) : null;
+  if (flowInterp) log(`フレーム補間: オプティカルフロー（WebGL2・動き推定: ${flowInterp.engine}）`);
+  else if (interpolate) log('フレーム補間: クロスフェード');
+  if (interpolate || mix.style === 'motionblur') log(describeInterpSettings(mix, flowInterp ? 'flow' : 'blend'));
+  const mixer = createMixer(width, height, {
+    mode: flowInterp ? 'flow' : interpolate ? 'blend' : 'none',
+    flowInterp,
+    denoise: mix.blur?.denoise || 0
+  });
+
+  const combinedStream = new MediaStream();
+
+  videoStream.getTracks().forEach(track => combinedStream.addTrack(track));
+
+  if (audioStream) {
+    audioStream.getTracks().forEach(track => combinedStream.addTrack(track));
+  }
+
+  const mimeCandidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4',
+    'video/quicktime'
+  ];
+
+  let mimeType = '';
+
+  for (const mime of mimeCandidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(mime)) {
+        mimeType = mime;
+        break;
+      }
+    } catch (_) {
+      // noop
+    }
+  }
+
+  log(`録画フォーマット: ${mimeType || 'default'}`);
+
+  let recorder;
+
+  try {
+    if (mimeType) {
+      recorder = new MediaRecorder(combinedStream, {
+        mimeType,
+        videoBitsPerSecond: 8_000_000
+      });
+    } else {
+      recorder = new MediaRecorder(combinedStream, {
+        videoBitsPerSecond: 8_000_000
+      });
+    }
+  } catch (e) {
+    canvas.remove();
+    flowInterp?.dispose();
+    throw new Error(`MediaRecorderを開始できませんでした: ${e.message}`);
+  }
+
+  const chunks = [];
+
+  recorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) {
+      chunks.push(e.data);
+    }
+  };
+
+  const stopped = new Promise(resolve => {
+    recorder.onstop = resolve;
+  });
+
+  if (forceSimpleStart) {
+    recorder.start();
+  } else {
+    try {
+      recorder.start(1000);
+    } catch (_) {
+      recorder.start();
+    }
+  }
+
+  const noteTotalFrames = noteFrames.reduce((a, b) => a + b, 0);
+  const freezeFrameCount = Math.max(0, Math.round(freezeSeconds * fps));
+
+  const PRE_ROLL_SECONDS = 0.08;
+  const TAIL_PADDING_FRAMES = Math.max(2, Math.round(fps * 0.1));
+
+  const preRollFrameCount = Math.max(0, Math.round(PRE_ROLL_SECONDS * fps));
+
+  const totalFrames = preRollFrameCount + noteTotalFrames + freezeFrameCount + TAIL_PADDING_FRAMES;
+
+  if (!Number.isFinite(totalFrames) || totalFrames <= 0) {
+    canvas.remove();
+    flowInterp?.dispose();
+    throw new Error('総フレーム数の計算に失敗しました');
+  }
+
+  let outputFrame = 0;
+
+  const startTime = performance.now();
+
+  async function waitNextFrame() {
+    const targetTime = startTime + (outputFrame / fps) * 1000;
+    const waitTime = targetTime - performance.now();
+
+    if (waitTime > 0) {
+      await sleep(waitTime);
+    }
+
+    outputFrame++;
+
+    if (outputFrame % 30 === 0 || outputFrame === totalFrames) {
+      const percent = totalFrames > 0
+        ? Math.round((outputFrame / totalFrames) * 100)
+        : 100;
+
+      progressEl.textContent = `MediaRecorder録画中... ${percent}% (${outputFrame}/${totalFrames})`;
+
+      await sleep(0);
+    }
+  }
+
+  // プリロール：最初のフレームを表示して録画立ち上がりの欠けを吸収する
+  if (preRollFrameCount > 0) {
+    log(`録画立ち上がり補正: 最初のフレームを${PRE_ROLL_SECONDS}s表示します`);
+
+    for (let p = 0; p < preRollFrameCount; p++) {
+      await waitNextFrame();
+    }
+  }
+
+  if (audioCtx && osc && gain) {
+    const baseTime = audioCtx.currentTime + 0.003;
+
+    scheduleAudioTimeline({
+      audioCtx,
+      osc,
+      gain,
+      groups,
+      noteFrames,
+      fps,
+      audioTimingMode,
+      lastMultiplier,
+      baseTime,
+      freezeDuration: (freezeFrameCount + TAIL_PADDING_FRAMES) / fps
+    });
+  }
+
+  const fxTimeline = createEffectTimeline({ effect, flips: fxSwitches, fps, noteFrames });
+  let lastSource = null;
+  let lastFlip = false;
+  let lastFx = null;
+  let lastBlend = null;
+
+  function drawFrame(source, flip, fx, blend) {
+    const mixed = mixer.resolve(source, blend);
+    drawSourceFrame(ctx, mixed.image, flip, width, height, fx, mixed.blend);
+  }
+
+  for (let i = 0; i < noteFrames.length; i++) {
+    cursor.startEvent(i);
+    fxTimeline.startEvent(i);
+
+    const flip = flips[i];
+
+    for (let f = 0; f < noteFrames[i]; f++) {
+      const source = cursor.next();
+
+      lastFx = fxTimeline.next(flip);
+      lastBlend = cursor.blend();
+      drawFrame(source, flip, lastFx, lastBlend);
+      lastSource = source;
+      lastFlip = flip;
+
+      await waitNextFrame();
+    }
+  }
+
+  if (audioCtx && gain) {
+    const now = audioCtx.currentTime;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(0, now);
+  }
+
+  // 終了フリーズ中も、動きの続きがあれば描く（高速モードと同じ見た目にする）
+  for (let i = 0; i < freezeFrameCount; i++) {
+    const fx = fxTimeline.next(lastFlip);
+    if (lastSource && (fx || lastFx)) drawFrame(lastSource, lastFlip, fx, lastBlend);
+    lastFx = fx;
+    await waitNextFrame();
+  }
+
+  // 録画末尾の欠け防止用テール
+  for (let i = 0; i < TAIL_PADDING_FRAMES; i++) {
+    await waitNextFrame();
+  }
+
+  progressEl.textContent = '録画データを確定中...';
+  log('録画停止処理中...');
+
+  try {
+    if (typeof recorder.requestData === 'function') {
+      recorder.requestData();
+    }
+  } catch (_) {
+    // noop
+  }
+
+  try {
+    recorder.stop();
+  } catch (e) {
+    log(`recorder.stop失敗: ${e?.message || e}`);
+  }
+
+  const expectedSeconds = totalFrames / fps;
+  const stopTimeoutMs = Math.max(30000, expectedSeconds * 3000);
+
+  const stopResult = await Promise.race([
+    stopped.then(() => 'stopped'),
+    sleep(stopTimeoutMs).then(() => 'timeout')
+  ]);
+
+  if (stopResult === 'timeout') {
+    if (chunks.length > 0) {
+      log('recorder.onstopが返ってきませんでしたが、取得済みデータで続行します');
+    } else {
+      canvas.remove();
+      flowInterp?.dispose();
+      throw new Error('録画停止に失敗しました');
+    }
+  }
+
+  if (osc) {
+    try {
+      osc.stop();
+    } catch (_) {
+      // noop
+    }
+  }
+
+  if (audioCtx) {
+    try {
+      await audioCtx.close();
+    } catch (_) {
+      // noop
+    }
+  }
+
+  canvas.remove();
+  if (mixer.summary()) log(mixer.summary());
+  if (flowInterp) {
+    log(flowInterp.summary());
+    flowInterp.dispose();
+  }
+
+  if (!chunks.length) {
+    throw new Error('録画データが取得できませんでした');
+  }
+
+  return new Blob(chunks, { type: mimeType || 'video/mp4' });
+}

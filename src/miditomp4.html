@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#0b0b0b" />
+  <meta name="app-build" content="dev" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="apple-mobile-web-app-title" content="miditomp4" />
+  <title>MIDI同期動画ジェネレーター</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+  <!-- 画面上部: タブ・操作ボタンの列・ディスプレイ（素材/出力） -->
+  <section class="stage">
+    <div class="update-banner" id="updateBanner" role="status" hidden>
+      <span class="update-banner-text">新しいバージョンがあります</span>
+      <button type="button" id="updateNowBtn" class="update-banner-btn">更新</button>
+      <button type="button" id="updateDismissBtn" class="update-banner-close" aria-label="閉じる"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tabMidi" class="tab active" aria-selected="true" aria-controls="panelMidi">MIDI</button>
+      <button type="button" role="tab" id="tabChop" class="tab" aria-selected="false" aria-controls="panelChop">CHOP</button>
+      <button type="button" role="tab" id="tabVideo" class="tab" aria-selected="false" aria-controls="panelVideo">VIDEO</button>
+      <!-- 右上: アプリ名・バージョンと設定（歯車） -->
+      <span class="app-ver" id="appVersion"></span>
+      <button type="button" id="settingsBtn" class="tab-gear" data-popup="settingsPanel" aria-label="設定"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/><circle cx="12" cy="12" r="6.5"/></svg></button>
+    </div>
+
+    <div class="stage-main">
+      <div class="side">
+        <!-- CHOPタブ用: 編集する動画（チョップ）を選ぶ -->
+        <button type="button" id="vidSelectBtn" class="side-btn side-chop vid-select" data-popup="vidPanel" aria-label="編集する動画を選ぶ" disabled><span class="vid-dot" id="vidSelectDot"></span><span id="vidSelectName">vid1</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
+        <label class="side-btn side-video side-chop" for="videoFile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4zM16 11l4-2v6l-4-2"/></svg><span>Input</span><input type="file" id="videoFile" accept="video/*" class="side-file"></label>
+        <a id="downloadLink" class="side-btn side-video disabled" download="output.mp4" aria-disabled="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>DOWNLOAD</span></a>
+        <button type="button" id="shareBtn" class="side-btn side-video" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M6 13v7h12v-7"/></svg><span>SHARE</span></button>
+        <button type="button" id="logBtn" class="side-btn side-video" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12M6 12h12M6 17h8"/></svg><span>LOG</span></button>
+        <!-- MIDIタブ用 -->
+        <label class="side-btn side-midi" for="midiFile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3zM20 16a3 3 0 1 1-3-3 3 3 0 0 1 3 3z"/></svg><span>Input</span><input type="file" id="midiFile" accept=".mid,.midi" class="side-file"></label>
+        <button type="button" id="trackBtn" class="side-btn side-midi" data-popup="trackPanel" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>TRACK</span></button>
+        <button type="button" id="midiSaveBtn" class="side-btn side-midi"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6"/></svg><span>SAVE</span></button>
+        <button type="button" id="midiLogBtn" class="side-btn side-midi" data-popup="midiLogPanel"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12M6 12h12M6 17h8"/></svg><span>LOG</span></button>
+      </div>
+      <div class="display" id="display">
+        <video id="rangePreview" controls playsinline muted></video>
+        <video id="outputVideo" controls playsinline hidden></video>
+
+        <!-- 動画を読み込むまでの表示。透明なファイル選択を重ねて、タップで動画を選べるようにする -->
+        <div class="display-empty" id="displayEmpty">
+          <span>タップして動画を選ぶ</span>
+          <input type="file" id="videoFilePick" accept="video/*" aria-label="動画ファイルを選ぶ">
+        </div>
+
+        <!-- MIDIタブではディスプレイがピアノロールになる -->
+        <div class="roll-pane" id="rollPane">
+          <div id="rollScroll" class="roll-scroll">
+            <div id="rollSpacer">
+              <canvas id="rollCanvas"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <div class="roll-pop" id="rollSelMenu" hidden>
+          <div class="roll-pop-row">
+            <button type="button" data-act="copy">copy</button>
+            <button type="button" data-act="delete">delete</button>
+            <button type="button" data-act="more" id="rollMoreBtn">more</button>
+          </div>
+          <div class="roll-pop-row" id="rollMoreRow" hidden>
+            <button type="button" data-act="octUp">+1 oct</button>
+            <button type="button" data-act="octDown">-1 oct</button>
+            <button type="button" data-act="semiUp">+</button>
+            <button type="button" data-act="semiDown">-</button>
+            <button type="button" data-act="selectAll">select all</button>
+            <button type="button" data-act="insertVid" data-popup="insertVidPanel">insert vid</button>
+          </div>
+        </div>
+        <div class="roll-pop" id="rollPasteMenu" hidden>
+          <div class="roll-pop-row">
+            <button type="button" data-act="paste">paste</button>
+          </div>
+        </div>
+
+        <div class="display-switch" id="displaySwitch" hidden>
+          <button type="button" data-view="source" class="active">素材</button>
+          <button type="button" data-view="output">出力</button>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="submenu track-panel" id="trackPanel" data-title="トラック" hidden>
+      <div class="track-toolbar">
+        <span class="track-hint">複数選んでまとめて読み込めます</span>
+        <div class="track-toolbar-btns">
+          <button type="button" id="trackSelectAll" class="text-btn">全トラック</button>
+          <button type="button" id="trackClearAll" class="text-btn">クリア</button>
+        </div>
+      </div>
+      <div class="track-list" id="trackList"></div>
+      <div class="track-footer">
+        <button type="button" id="trackApplyBtn" class="track-apply" disabled>読み込む</button>
+      </div>
+      <select id="trackSelect" hidden disabled>
+        <option>先にMIDIを読み込んでください</option>
+      </select>
+    </div>
+
+    <div class="submenu" id="midiLogPanel" data-title="LOG" hidden>
+      <p class="roll-hint" id="rollInfo"></p>
+    </div>
+
+    <div class="submenu" id="settingsPanel" data-title="設定" hidden>
+      <label class="checkboxLabel"><input type="checkbox" id="showOpenTab"> 「別タブで開く」ボタンを表示</label>
+      <p class="roll-hint">生成した動画を新しいタブで開くボタンです。HTML ビューアのアプリなどでは効かないことがあります。</p>
+      <div id="iosUnlockRow" hidden>
+        <label class="checkboxLabel"><input type="checkbox" id="iosUnlock"> iOS で隠している項目を表示（試験的）</label>
+        <p class="roll-hint">オプティカルフロー補間・HD slow を選べるようにし、解像度「自動」の720p と抽出の自動上限120枚もなくします。メモリや GPU の負荷が大きく、ページが落ちて読み込み直されることがあります。そのときはここをオフにしてください。</p>
+      </div>
+      <div id="pwaRow" class="pwa-settings" hidden>
+        <p class="roll-hint" id="pwaStatus"></p>
+        <div class="pwa-actions">
+          <button type="button" id="checkUpdateBtn" class="text-btn">更新を確認</button>
+          <button type="button" id="reloadCacheBtn" class="text-btn">キャッシュを消して再読み込み</button>
+        </div>
+      </div>
+      <p class="roll-hint" id="settingsVersion"></p>
+    </div>
+
+    <div class="submenu" id="speedDetailPanel" data-return="foldSpeed" data-title="時間制御の設定" hidden>
+      <div class="row">
+        <div class="span-2">
+          <label>効く長さ</label>
+          <select id="speedSpanMode">
+            <option value="note" selected>ノート全体</option>
+            <option value="seconds">秒数で指定</option>
+            <option value="bars">小節単位で指定</option>
+          </select>
+          <div id="speedSpanSecondsRow" class="fx-duration" hidden>
+            <input type="number" id="speedSpanSeconds" value="0.30" min="0.03" max="10" step="0.01" data-unit="秒" aria-label="効く長さ（秒）">
+          </div>
+          <div id="speedSpanBarsRow" class="fx-duration" hidden>
+            <select id="speedSpanBarDiv" aria-label="音符の長さ">
+              <option value="1">1小節</option>
+              <option value="2">1/2</option>
+              <option value="4" selected>1/4</option>
+              <option value="8">1/8</option>
+              <option value="16">1/16</option>
+              <option value="32">1/32</option>
+              <option value="64">1/64</option>
+            </select>
+            <span class="fx-times">×</span>
+            <input type="number" id="speedSpanBarCount" value="1" min="1" max="64" step="1" data-drag="0.05" aria-label="いくつ分">
+            <span id="speedSpanBarInfo" class="fx-bar-info"></span>
+          </div>
+          <p class="roll-hint">ノートの頭からこの長さだけイージングで速さを変え、その後は一定の速さで再生します。ノートより長いときはノート全体に効きます。</p>
+        </div>
+
+        <div class="span-2">
+          <label class="checkboxLabel"><input type="checkbox" id="speedPreviewOn" checked> 動きのプレビュー</label>
+          <canvas id="speedPreview" class="fx-preview" aria-label="時間制御のプレビュー"></canvas>
+          <p class="roll-hint" id="speedPreviewHint" hidden>1/4音符のノート4つを今の BPM で流し、ノートごとに右へ行く（順再生）・左へ戻る（逆再生）を繰り返します。白が時間制御あり、灰色が一定の速さの再生位置です。下のグラフは横が時間・縦が再生位置で、各ノートの明るい所がイージングの効く長さです。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="submenu" id="fxDetailPanel" data-return="foldSpeed" data-title="動きの設定" hidden>
+      <div class="row">
+        <div class="span-2">
+          <label>動きの種類</label>
+          <select id="fxType">
+            <option value="none">なし</option>
+            <option value="scale" selected>Scale（拡大率）</option>
+            <option value="position">Position（横）</option>
+            <option value="positionY">Position（縦）</option>
+            <option value="rotation">Rotate（回転）</option>
+            <option value="squash">ぷるぷる（伸び縮み）</option>
+            <option value="opacity">不透明度</option>
+          </select>
+        </div>
+
+        <div class="span-2" id="fxFromRow">
+          <label id="fxFromLabel">Scale（拡大率のずれ）</label>
+          <input type="number" id="fxFrom" value="15" min="-90" max="300" step="0.1" data-signed data-decimals="1" data-unit="%" aria-label="開始時のずれ">
+          <p class="roll-hint">0.0 が元の状態。右へドラッグで＋、左で−。数字をタップすると直接入力できます。</p>
+        </div>
+
+        <div class="span-2">
+          <label>復帰時間</label>
+          <select id="fxDurationMode">
+            <option value="seconds" selected>秒数で指定</option>
+            <option value="next">次ノートまで</option>
+            <option value="bars">小節単位で指定</option>
+          </select>
+          <div id="fxSecondsRow" class="fx-duration">
+            <input type="number" id="fxDuration" value="0.30" min="0.03" max="5" step="0.01" data-unit="秒" aria-label="復帰時間（秒）">
+          </div>
+          <div id="fxBarsRow" class="fx-duration" hidden>
+            <select id="fxBarDiv" aria-label="音符の長さ">
+              <option value="1">1小節</option>
+              <option value="2">1/2</option>
+              <option value="4" selected>1/4</option>
+              <option value="8">1/8</option>
+              <option value="16">1/16</option>
+              <option value="32">1/32</option>
+              <option value="64">1/64</option>
+            </select>
+            <span class="fx-times">×</span>
+            <input type="number" id="fxBarCount" value="1" min="1" max="64" step="1" data-drag="0.05" aria-label="いくつ分">
+            <span id="fxBarInfo" class="fx-bar-info"></span>
+          </div>
+        </div>
+
+        <div class="span-2">
+          <label class="checkboxLabel"><input type="checkbox" id="fxPreviewOn" checked> 動きのプレビュー</label>
+          <canvas id="fxPreview" class="fx-preview" aria-label="動きのプレビュー"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div class="submenu" id="vidPanel" data-title="動画" hidden>
+      <div class="track-list vid-list" id="vidList"></div>
+      <button type="button" id="addChop" class="vid-add">＋ 追加</button>
+
+      <div class="vid-settings">
+        <label class="field"><span>選んでいる動画の名前</span><input type="text" id="chopName" maxlength="40" autocomplete="off"></label>
+
+        <div id="chopModeRow" class="chop-mode" hidden>
+          <label class="field"><span>ノートへの割り当て</span>
+            <select id="chopMode">
+              <option value="sequence" selected>順番に（1→2→3→…）</option>
+              <option value="pitch">音の高さで（半音ごとに次の動画）</option>
+              <option value="random">ランダム</option>
+              <option value="manual">ピアノロールの指定どおり（insert vid）</option>
+            </select>
+          </label>
+        </div>
+
+        <button id="deleteChop" type="button" disabled>この動画を削除</button>
+      </div>
+    </div>
+
+    <div class="submenu" id="insertVidPanel" data-title="insert vid" hidden>
+      <div class="track-list vid-list" id="insertVidList"></div>
+    </div>
+
+    <div class="submenu bpm-panel" id="bpmPanel" data-title="BPM" hidden>
+      <div class="bpm-value"><span id="bpmPanelValue">120</span> bpm</div>
+      <div class="bpm-steps">
+        <button type="button" data-bpm-step="-10">-10</button>
+        <button type="button" data-bpm-step="-1">-1</button>
+        <button type="button" data-bpm-step="1">+1</button>
+        <button type="button" data-bpm-step="10">+10</button>
+      </div>
+    </div>
+
+    <!-- ピアノロールの操作（MIDIタブのときだけ表示） -->
+    <div class="roll-bar" id="rollBar">
+      <div class="roll-bar-row">
+        <!-- BPM は枠なしの表示。タップでポップアップ（#bpmPanel）を開いて −10/−1/+1/+10 で変える -->
+        <button type="button" id="rollBpmBtn" class="bpm-field" data-popup="bpmPanel" aria-label="BPMを変える"><span id="rollBpmLabel">120</span><small>BPM</small></button>
+        <input type="hidden" id="rollBpm" value="120">
+        <button type="button" id="rollModePlace" class="bar-btn active" aria-label="write"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3"/></svg><span>write</span></button>
+        <button type="button" id="rollModeFlip" class="bar-btn flipmode"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/></svg><span id="rollFlipLabel">set mirror</span></button>
+      </div>
+      <div class="roll-bar-row">
+        <button type="button" id="rollPlay" class="bar-btn icon-only" aria-label="再生/停止">
+          <svg class="icon i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>
+          <svg class="icon i-stop" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg>
+        </button>
+        <button type="button" id="rollRewind" class="bar-btn icon-only" aria-label="最初に戻る"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M19 5L9 12l10 7z"/></svg></button>
+        <div class="bars-field">
+          <button type="button" id="rollBarsDown" class="bar-btn icon-only" aria-label="小節を減らす"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <span id="rollBarsLabel">8小節</span>
+          <button type="button" id="rollBarsUp" class="bar-btn icon-only" aria-label="小節を増やす"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+          <input type="hidden" id="rollBars" value="8">
+        </div>
+        <span class="bar-spacer"></span>
+        <button type="button" id="rollUndo" class="bar-btn undo-btn" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5M4 12h10a6 6 0 0 1 0 12"/></svg><span>undo</span></button>
+        <button type="button" id="rollRedo" class="bar-btn undo-btn" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7l5 5-5 5M20 12H10a6 6 0 0 0 0 12"/></svg><span>redo</span></button>
+      </div>
+    </div>
+
+    <div class="result-extra" id="resultExtra" hidden>
+      <button type="button" id="openBtn" class="text-btn">別タブで開く</button>
+      <span id="saveHint" class="save-hint"></span>
+    </div>
+
+    <div id="logTools" class="log-tools" hidden>
+      <button type="button" id="logCopyBtn" class="text-btn">ログをコピー</button>
+      <button type="button" id="logShareBtn" class="text-btn">ログを共有</button>
+      <button type="button" id="logSizeBtn" class="text-btn">大きく表示</button>
+    </div>
+    <pre id="log" hidden></pre>
+  </section>
+
+  <div id="panelMidi" class="controls tab-panel" role="tabpanel" aria-labelledby="tabMidi">
+    <div class="card" hidden>
+      <!-- ノートの入力元は常にピアノロール（MIDIファイルは読み込むとロールに取り込む） -->
+      <select id="noteSource" hidden>
+        <option value="roll" selected>ピアノロール</option>
+      </select>
+
+      <!-- 最後のノートの長さはロールで決める（倍率は1で固定） -->
+      <input type="hidden" id="lastMultiplier" value="1">
+    </div>
+
+    <div class="card styles">
+      <div class="style-row">
+        <button type="button" class="menu-btn" data-menu="foldSine" aria-expanded="false">
+          <span class="style-name">サイン波</span><span class="menu-value"></span><span class="menu-arrow">▸</span>
+        </button>
+        <div class="submenu" hidden>
+      <div class="row">
+        <div>
+          <label class="checkboxLabel">
+            <input type="checkbox" id="audioEnabled" checked>
+            簡易サイン波
+          </label>
+        </div>
+
+        <div>
+          <label>発音モード</label>
+          <select id="audioTimingMode">
+            <option value="note" selected>ノートの長さだけ鳴らす（推奨）</option>
+            <option value="video">次のノートまで伸ばす</option>
+            <option value="click">ノート開始だけ短く鳴らす</option>
+          </select>
+        </div>
+      </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="panelChop" class="controls tab-panel" role="tabpanel" aria-labelledby="tabChop" hidden>
+    <div class="card">
+      <p class="roll-hint" id="chopEmptyHint">動画を読み込むと、使う範囲（チョップ）を切り出せます。上の「Input」かディスプレイをタップして選んでください。</p>
+
+      <div id="rangeSection" class="roll-section" hidden>
+        <!-- ズーム・スクラブバー・クロップバー（#rangeEditor）は CHOP / VIDEO の今のタブへ移す（range.js） -->
+        <div id="chopEditorSlot"></div>
+
+        <!-- 秒数の入力などは画面に出さない（range.js が値の置き場に使う） -->
+        <div hidden>
+          <input type="number" id="clipStart" value="0" min="0" step="0.01">
+          <input type="number" id="clipEnd" value="0" min="0" step="0.01">
+          <button id="setClipStart" type="button"></button>
+          <button id="setClipEnd" type="button"></button>
+          <p id="rangeInfo"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="panelVideo" class="controls tab-panel" role="tabpanel" aria-labelledby="tabVideo" hidden>
+    <div class="card range-fold" id="videoRangeFold" hidden>
+      <button type="button" id="videoRangeToggle" class="fold-head" aria-expanded="true">
+        <span class="vid-dot" id="videoRangeDot"></span><span id="videoRangeName">vid1</span><span class="fold-arrow" aria-hidden="true">▾</span>
+      </button>
+      <div id="videoEditorSlot">
+        <div id="rangeEditor" class="range-editor">
+          <div class="bar-row zoom-row">
+            <button type="button" id="zoomOut" class="bar-btn icon-only" aria-label="縮小"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+            <span id="zoomLabel" class="zoom-label">0.00–0.00s</span>
+            <button type="button" id="zoomIn" class="bar-btn icon-only" aria-label="拡大"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+          </div>
+          <div class="bar-row">
+            <span class="bar-name">scrub</span>
+            <div class="range-slider scrub" id="scrubBar">
+              <div class="range-track"></div>
+              <input type="range" id="scrubSlider" min="0" max="1" step="0.01" value="0" aria-label="再生位置">
+            </div>
+          </div>
+          <div class="bar-row">
+            <span class="bar-name">crop</span>
+            <div class="range-slider" id="rangeSlider">
+              <div class="range-track"></div>
+              <div class="range-fill" id="rangeFill"></div>
+              <input type="range" id="clipStartSlider" min="0" max="1" step="0.01" value="0" aria-label="開始">
+              <input type="range" id="clipEndSlider" min="0" max="1" step="0.01" value="1" aria-label="終了">
+            </div>
+          </div>
+          <!-- 範囲を再生・RESET・範囲スタイルもバーと一緒に CHOP / VIDEO の今のタブへ移る -->
+          <div class="roll-toolbar">
+            <button id="playClipRange">範囲を再生</button>
+            <button id="resetClipRange">RESET</button>
+          </div>
+          <div class="roll-toolbar">
+            <label class="field"><span>範囲スタイル</span>
+              <select id="chopUse">
+                <option value="flow" selected>そのまま流す</option>
+                <option value="fit">範囲全体を使う（次のノートまでに収める）</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 主な動きの設定。ボタンで選び、下の隠しセレクトに書き込む（js/modes.js） -->
+    <div class="card styles">
+      <div class="style-row">
+        <button type="button" class="menu-btn" data-menu="segMode" aria-expanded="false">
+          <span class="style-name">MODE</span><span class="menu-value"></span><span class="menu-arrow">▸</span>
+        </button>
+        <div class="submenu" hidden>
+          <div class="seg" id="segMode">
+            <button type="button" data-value="oshima">大島</button>
+            <button type="button" data-value="flip">反転</button>
+          </div>
+          <p class="style-hint" id="modeHint"></p>
+        </div>
+      </div>
+
+      <div class="style-row">
+        <button type="button" class="menu-btn" data-menu="segSwitch" aria-expanded="false">
+          <span class="style-name" id="switchStyleName">反転スタイル</span><span class="menu-value"></span><span class="menu-arrow">▸</span>
+        </button>
+        <div class="submenu" hidden>
+          <div class="seg" id="segSwitch">
+            <button type="button" data-value="alternate">全ノート</button>
+            <button type="button" data-value="random">ランダム</button>
+            <button type="button" data-value="manual">指定</button>
+          </div>
+          <p class="style-hint" id="switchHint"></p>
+        </div>
+      </div>
+
+      <div class="style-row">
+        <button type="button" class="menu-btn" data-menu="segPlay" aria-expanded="false">
+          <span class="style-name">再生スタイル</span><span class="menu-value"></span><span class="menu-arrow">▸</span>
+        </button>
+        <div class="submenu" hidden>
+          <div class="seg" id="segPlay">
+            <button type="button" data-value="loop">1ノートずつ</button>
+            <button type="button" data-value="continuous">そのまま再生</button>
+          </div>
+          <p class="style-hint" id="playHint"></p>
+        </div>
+      </div>
+
+      <div class="style-row">
+        <button type="button" class="menu-btn" data-menu="foldSpeed" aria-expanded="false">
+          <span class="style-name">イージング</span><span class="menu-value" id="speedEaseValue"></span><span class="menu-arrow">▸</span>
+        </button>
+        <div class="submenu" hidden>
+          <label>時間制御</label>
+          <button type="button" id="speedEaseBtn"></button>
+          <p class="style-hint">ノートの中で再生の速さを変えます（順再生・逆再生とも。平均の速さは同じ）。Bezier の直線のままなら一定の速さです。</p>
+          <button type="button" id="speedDetailBtn" data-popup="speedDetailPanel">時間制御の設定</button>
+          <label>動き</label>
+          <button type="button" id="fxEaseBtn"></button>
+          <p class="style-hint">反転/大島時の動き（Scale・Position・Rotate など）が元の状態に戻るまでの動き方です。</p>
+          <button type="button" id="fxDetailBtn" data-popup="fxDetailPanel">動きの設定</button>
+        </div>
+      </div>
+
+      <div class="style-row">
+        <button type="button" class="menu-btn" data-menu="segEnd" aria-expanded="false">
+          <span class="style-name">終了時スタイル</span><span class="menu-value"></span><span class="menu-arrow">▸</span>
+        </button>
+        <div class="submenu" hidden>
+          <div class="seg" id="segEnd">
+            <button type="button" data-value="freeze">フリーズ</button>
+            <button type="button" data-value="loop">ループ</button>
+            <button type="button" data-value="stretch">ノーツに依存</button>
+          </div>
+          <p class="style-hint" id="endHint"></p>
+        </div>
+      </div>
+
+      <div class="style-row">
+        <button type="button" class="menu-btn" data-menu="foldInterp" aria-expanded="false">
+          <span class="style-name">フレーム補間</span><span class="menu-value"></span><span class="menu-arrow">▸</span>
+        </button>
+        <div class="submenu" hidden>
+      <div class="row">
+        <div>
+          <label>フレーム補間</label>
+          <select id="frameInterp">
+            <option value="none" selected>なし</option>
+            <option value="blend">クロスフェード（なめらか）</option>
+            <option value="flow" id="frameInterpFlow">オプティカルフロー・OpenCV（Androidのみ・重い）</option>
+            <option value="flowown" id="frameInterpFlowOwn">オプティカルフロー・自前推定（Androidのみ・とても重い）</option>
+          </select>
+        </div>
+
+        <div>
+          <label>抽出fps（素材から拾うコマ数）</label>
+          <select id="extractFps">
+            <option value="auto" selected>自動（iOSは120枚・他はメモリ1GB分まで）</option>
+            <option value="10">10fps</option>
+            <option value="15">15fps</option>
+            <option value="24">24fps</option>
+            <option value="30">30fps</option>
+            <option value="60">60fps（60fps素材向け）</option>
+          </select>
+        </div>
+
+        <div>
+          <label>補間の方式</label>
+          <select id="interpStyle">
+            <option value="framemix" selected>Frame mix（中間のコマを作る）</option>
+            <option value="motionblur">Motion blur（動きをぶらす）</option>
+          </select>
+        </div>
+
+        <div>
+          <label>Remove duplicate</label>
+          <select id="removeDup">
+            <option value="on" selected>On（同じコマをまたいで補間）</option>
+            <option value="off">Off</option>
+          </select>
+        </div>
+
+        <div id="hdSlowRow">
+          <label>HD slow</label>
+          <select id="hdSlow">
+            <option value="off" selected>Off（640pxで動きを推定）</option>
+            <option value="on">On（出力の解像度で推定・とても重い）</option>
+          </select>
+        </div>
+
+        <div id="frameMixSettings" class="span-2 interp-group">
+          <div class="interp-group-title">Frame mix</div>
+            <div class="interp-slider" id="mixSensitivityRow">
+              <label for="mixSensitivity">Motion sensitivity<span class="slider-hint">Ghost ← → Noisy</span></label>
+              <div class="slider-line"><input type="range" id="mixSensitivity" min="0" max="100" step="1" value="50"><output></output></div>
+            </div>
+            <div class="interp-slider" id="mixSmoothRow">
+              <label for="mixSmooth">Smooth<span class="slider-hint">Noisy・Fast ← → Ghost・Slow</span></label>
+              <div class="slider-line"><input type="range" id="mixSmooth" min="0" max="100" step="1" value="30"><output></output></div>
+            </div>
+        </div>
+
+        <div id="motionBlurSettings" class="span-2 interp-group">
+          <div class="interp-group-title">Motion blur</div>
+            <div class="interp-slider" id="blurLengthRow">
+              <label for="blurLength">Length<span class="slider-hint">ぶらす長さ</span></label>
+              <div class="slider-line"><input type="range" id="blurLength" min="0" max="300" step="1" value="100" data-unit="%"><output></output></div>
+            </div>
+            <div class="interp-slider" id="blurDispersionRow">
+              <label for="blurDispersion">Dispersion<span class="slider-hint">中央寄せ ← → 均等</span></label>
+              <div class="slider-line"><input type="range" id="blurDispersion" min="0" max="100" step="1" value="100"><output></output></div>
+            </div>
+            <div class="interp-slider" id="blurDenoiseRow">
+              <label for="blurDenoise">Denoise<span class="slider-hint">ぼかしてざらつきを抑える</span></label>
+              <div class="slider-line"><input type="range" id="blurDenoise" min="0" max="100" step="1" value="0"><output></output></div>
+            </div>
+            <div class="interp-slider" id="blurDeghostRow">
+              <label for="blurDeghost">Deghost<span class="slider-hint">二重像を減らす</span></label>
+              <div class="slider-line"><input type="range" id="blurDeghost" min="0" max="100" step="1" value="0"><output></output></div>
+            </div>
+            <div class="interp-slider" id="dupToleranceRow">
+              <label for="dupTolerance">Remove duplicate<span class="slider-hint">ほぼ同じコマもまとめる</span></label>
+              <div class="slider-line"><input type="range" id="dupTolerance" min="0" max="100" step="1" value="20"><output></output></div>
+            </div>
+        </div>
+      </div>
+        </div>
+      </div>
+
+      <!-- ボタンの選択を書き込む先（生成処理はこれらを読む） -->
+      <div hidden>
+        <select id="flipMode">
+          <option value="alternate">毎ノート交互に反転</option>
+          <option value="none">反転しない</option>
+          <option value="all">全ノート反転</option>
+          <option value="random">ランダム反転</option>
+          <option value="manual">ピアノロールの指定どおり</option>
+        </select>
+        <select id="reverseMode">
+          <option value="none" selected>しない</option>
+          <option value="alternate">毎ノート交互に逆再生</option>
+          <option value="flip">左右反転したノートだけ逆再生</option>
+          <option value="all">全ノート逆再生</option>
+          <option value="random">ランダム</option>
+          <option value="manual">ピアノロールの指定どおり</option>
+        </select>
+        <select id="playMode">
+          <option value="loop">1音ごとに映像を繰り返す</option>
+          <option value="continuous">映像を終わるまで再生する</option>
+        </select>
+        <select id="shortVideoMode">
+          <option value="loop">ループする</option>
+          <option value="freeze" selected>最後のフレームで止める</option>
+          <option value="stretch">引き伸ばす（スロー再生）</option>
+        </select>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- 画面下に固定: 生成ボタン・出力設定メニュー・進み具合。出力設定はボタンの上に飛び出す -->
+  <div class="gen-bar">
+    <div class="out-panel" id="outPanel" hidden>
+      <div class="out-panel-title">出力設定</div>
+      <div class="row">
+        <div>
+          <label>出力解像度</label>
+          <select id="outputResolution">
+            <option value="auto" selected>自動（iOSは長辺720）</option>
+            <option value="original">元動画のまま</option>
+            <option value="2160">長辺2160</option>
+            <option value="1920">長辺1920</option>
+            <option value="1280">長辺1280</option>
+            <option value="720">長辺720</option>
+          </select>
+        </div>
+
+        <div>
+          <label>出力fps</label>
+          <select id="outputFps">
+            <option value="30" selected>30fps</option>
+            <option value="60">60fps（速い動き・補間がなめらか。生成が重くなる）</option>
+          </select>
+        </div>
+
+        <div>
+          <label>終了フリーズ時間</label>
+          <input type="number" id="freezeSeconds" value="1.0" min="0" max="60" step="0.1" data-drag="0.02" data-unit="秒" aria-label="終了フリーズ時間">
+        </div>
+      </div>
+    </div>
+    <div class="gen-row">
+      <button id="generateBtn" disabled>動画を生成する</button>
+      <button type="button" id="outMenuBtn" class="out-menu-btn" aria-expanded="false" aria-controls="outPanel">
+        <span>出力設定</span><small id="outMenuValue"></small>
+      </button>
+    </div>
+    <p id="progress"></p>
+  </div>
+
+  <video id="sourceVideo" muted playsinline></video>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

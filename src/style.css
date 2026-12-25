@@ -1,0 +1,1914 @@
+:root {
+  color-scheme: dark;
+
+  --bg: #0b0b0b;
+  --surface: #141414;
+  --surface-2: #1c1c1c;
+  --surface-3: #262626;
+  --border: #2e2e2e;
+  --border-strong: #444;
+  --text: #dedede;
+  --text-muted: #8c8c8c;
+  --accent: #d6d6d6;      /* 主ボタン・選択中など。真っ白は眩しいので少し落とす */
+  --accent-text: #0b0b0b;
+}
+
+body {
+  font-family: system-ui, sans-serif;
+  padding: 12px 12px 120px;  /* 下は固定の生成バーの分 */
+  max-width: 980px;
+  margin: auto;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+h1 {
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: .02em;
+}
+
+.alert {
+  background: var(--surface);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  padding: 10px 12px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+  font-size: .92rem;
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.controls > * {
+  min-width: 0;
+}
+
+.row {
+  display: grid;
+  /* 設定項目は2列。スマホでも2列のまま（長い選択肢は欄の中で省略表示される） */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+label {
+  font-weight: 600;
+  display: block;
+  margin-bottom: 6px;
+  font-size: .95rem;
+}
+
+input[type="file"],
+select,
+input[type="number"],
+button,
+a.button {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 1rem;
+  background: var(--surface-2);
+  color: var(--text);
+  box-sizing: border-box;
+}
+
+input[type="file"]::file-selector-button {
+  background: var(--surface-3);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin-right: 10px;
+}
+
+input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+select:focus,
+input:focus,
+button:focus-visible {
+  outline: 1px solid var(--border-strong);
+  outline-offset: 1px;
+}
+
+button {
+  background: var(--surface-3);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+  font-weight: 700;
+}
+
+button:active {
+  background: #333;
+}
+
+button:disabled {
+  background: var(--surface-2);
+  color: #555;
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+
+#generateBtn {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+#generateBtn:disabled {
+  background: var(--surface-2);
+  color: #555;
+  border-color: var(--border);
+}
+
+#progress {
+  font-weight: 700;
+  margin-top: 12px;
+}
+
+#log {
+  background: #050505;
+  color: #9a9a9a;
+  border: 1px solid var(--border);
+  padding: 10px;
+  height: 180px;
+  overflow: auto;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  border-radius: 8px;
+  white-space: pre-wrap;
+}
+
+#sourceVideo {
+  position: fixed;
+  right: 8px;
+  bottom: 8px;
+  width: 80px;
+  height: 45px;
+  opacity: .25;
+  z-index: 9999;
+  pointer-events: none;
+}
+
+.checkboxLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.checkboxLabel input {
+  width: auto;
+}
+
+.roll-section {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  background: var(--bg);
+}
+
+.roll-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+  margin-bottom: 8px;
+}
+
+.roll-toolbar .field {
+  display: flex;
+  flex-direction: column;
+  min-width: 70px;
+  flex: 1 1 70px;
+}
+
+.roll-toolbar .field span {
+  font-size: .8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+}
+
+.roll-toolbar input,
+.roll-toolbar select {
+  padding: 7px;
+  font-size: .95rem;
+}
+
+.roll-toolbar button {
+  width: auto;
+  flex: 1 1 auto;
+  padding: 9px 10px;
+  font-size: .9rem;
+}
+
+/* 選択中のモードは反転表示 */
+.roll-toolbar button.active {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+.roll-scroll {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #101010;
+  -webkit-overflow-scrolling: touch;
+}
+
+#rollSpacer {
+  position: relative;
+}
+
+#rollCanvas {
+  position: sticky;
+  top: 0;
+  left: 0;
+  display: block;
+  touch-action: pan-x pan-y;
+}
+
+.roll-hint {
+  font-size: .82rem;
+  color: var(--text-muted);
+  margin: 6px 0 0;
+}
+
+/* ---- 範囲スライダー（つまみ2つ） ---- */
+.range-slider {
+  --thumb: 22px;
+  position: relative;
+  height: 36px;
+  margin: 4px calc(var(--thumb) / 2) 10px;
+  touch-action: none;
+}
+
+.range-track,
+.range-fill,
+.range-playhead {
+  position: absolute;
+  top: 50%;
+  pointer-events: none;
+}
+
+.range-track {
+  left: 0;
+  right: 0;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 3px;
+  background: var(--surface-3);
+}
+
+.range-fill {
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.range-playhead {
+  width: 2px;
+  height: 20px;
+  margin-top: -10px;
+  margin-left: -1px;
+  background: #fff;
+  opacity: .7;
+}
+
+/* つまみの中心がトラックの端に来るよう、入力はつまみ半分だけ外にはみ出させる */
+.range-slider input[type="range"] {
+  position: absolute;
+  left: calc(var(--thumb) / -2);
+  width: calc(100% + var(--thumb));
+  top: 0;
+  height: 100%;
+  margin: 0;
+  background: none;
+  pointer-events: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.range-slider input[type="range"]::-webkit-slider-runnable-track {
+  background: none;
+  border: none;
+}
+
+.range-slider input[type="range"]::-moz-range-track {
+  background: none;
+  border: none;
+}
+
+.range-slider input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  pointer-events: auto;
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 50%;
+  background: var(--bg);
+  border: 3px solid var(--accent);
+  cursor: grab;
+}
+
+.range-slider input[type="range"]::-moz-range-thumb {
+  pointer-events: auto;
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 50%;
+  background: var(--bg);
+  border: 3px solid var(--accent);
+  box-sizing: border-box;
+  cursor: grab;
+}
+
+.range-slider input[type="range"]:active::-webkit-slider-thumb {
+  background: var(--accent);
+}
+
+.range-slider input[type="range"]:active::-moz-range-thumb {
+  background: var(--accent);
+}
+
+/* ---- チョップ一覧 ---- */
+.chop-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: stretch;
+  margin-bottom: 8px;
+}
+
+.chop-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1 1 100%;
+}
+
+.chop-bar > button {
+  width: auto;
+  flex: 1 1 auto;
+  padding: 8px 10px;
+  font-size: .9rem;
+}
+
+.chop-chip {
+  width: auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: .85rem;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.chop-chip b {
+  font-size: 1rem;
+}
+
+.chop-chip span {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chop-chip.active {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+.chop-chip.active span {
+  color: #333;
+}
+
+.chop-mode {
+  margin-top: 10px;
+}
+
+/* ---- 反転/大島時の動き: 復帰時間・プレビュー ---- */
+.fx-duration {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.fx-duration[hidden] {
+  display: none;
+}
+
+.fx-duration .scrub {
+  flex: 1;
+}
+
+.fx-duration select {
+  width: auto;
+  flex: none;
+}
+
+.fx-times {
+  color: var(--text-muted);
+}
+
+.fx-bar-info {
+  flex: none;
+  font-size: .8rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+#fxBarsRow {
+  flex-wrap: wrap;
+}
+
+.fx-preview {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  aspect-ratio: 16 / 9;
+  height: auto;
+  margin: 8px auto 0;
+  background: #000;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.fx-preview[hidden] {
+  display: none;
+}
+
+/* ---- 数値の操作部品（Alight Motion 風。scrub.js）: 左右ドラッグで増減・タップで直接入力 ---- */
+.scrub {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 40px;
+  padding: 0 28px;
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.scrub-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(214, 214, 214, .12);
+  pointer-events: none;
+}
+
+/* ± の値は中央（0）に目印 */
+.scrub.signed::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 50%;
+  width: 1px;
+  background: var(--border-strong);
+  pointer-events: none;
+}
+
+.scrub-val,
+.scrub-unit {
+  position: relative;
+  pointer-events: none;
+}
+
+.scrub-unit {
+  font-weight: 400;
+  font-size: .85rem;
+  color: var(--text-muted);
+}
+
+.scrub-arrows {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  color: var(--text-muted);
+  font-weight: 400;
+  letter-spacing: 0;
+  pointer-events: none;
+  word-spacing: 0;
+}
+
+.scrub.dragging {
+  border-color: var(--accent);
+}
+
+.scrub.disabled {
+  opacity: .4;
+  cursor: default;
+}
+
+.scrub.editing .scrub-val,
+.scrub.editing .scrub-unit,
+.scrub.editing .scrub-arrows {
+  visibility: hidden;
+}
+
+.scrub-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: var(--surface-3);
+  color: var(--text);
+  text-align: center;
+  font: inherit;
+}
+
+.slider-line .scrub {
+  flex: 1;
+}
+
+/* ---- イージングエディタ（ease-editor.js）: グラフ → 種類 → Done ---- */
+#easeBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(0, 0, 0, .55);
+}
+
+#easeBackdrop[hidden],
+.ease-editor[hidden] {
+  display: none;
+}
+
+.ease-editor {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(94vw, 460px);
+  max-height: 92vh;
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .75);
+  transform: translate(-50%, -50%);
+}
+
+.ease-editor .submenu-head {
+  margin-bottom: 0;
+}
+
+/* 1:1 の正方形。画面の高さにも収まるようにする */
+.ease-graph {
+  display: block;
+  width: min(100%, 56vh);
+  aspect-ratio: 1 / 1;
+  height: auto;
+  margin: 0 auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  touch-action: none;
+}
+
+.ease-graph.drawing {
+  cursor: crosshair;
+}
+
+.ease-preview {
+  position: relative;
+  height: 14px;
+  margin: 0 18px;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.ease-preview-dot {
+  position: absolute;
+  top: 1px;
+  left: 0;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+
+.ease-param {
+  min-height: 2.4em;
+  margin: 0;
+  font-size: .78rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ease-types button {
+  padding: 10px 2px;
+  font-size: .8rem;
+}
+
+.ease-done {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+/* 設定画面に置くボタン（カーブの小さい絵＋種類名） */
+.ease-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 10px;
+  text-align: left;
+  background: var(--surface-2);
+}
+
+.ease-btn svg {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.ease-btn rect {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.ease-btn path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ease-btn-name {
+  flex: 1;
+  font-weight: 700;
+}
+
+.ease-btn-edit {
+  font-size: .8rem;
+  color: var(--text-muted);
+}
+
+.ease-btn:disabled {
+  opacity: .4;
+}
+
+/* MIDI欄の「ピアノロールで編集する」 */
+.midi-to-roll {
+  margin-top: 8px;
+}
+
+/* 小節数（再生バーの − / ＋） */
+.bars-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bars-field .bar-btn.icon-only {
+  flex: 0 0 36px;
+}
+
+#rollBarsLabel {
+  min-width: 3.6em;
+  text-align: center;
+  font-size: .8rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* ---- タブ（MIDI / VIDEO） ---- */
+.tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.tabs .tab {
+  width: auto;
+  flex: 1 1 0;
+  padding: 8px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.tabs .tab.active {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+/* タブ列の右: アプリ名・バージョンと歯車 */
+.tabs .app-ver {
+  flex: 0 1 auto;
+  min-width: 0;
+  align-self: center;
+  font-size: 10px;
+  line-height: 1.25;
+  color: var(--text-muted);
+  text-align: right;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tabs .tab-gear {
+  flex: 0 0 auto;
+  width: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 8px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.tabs .tab-gear .icon {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tab-panel[hidden] {
+  display: none;
+}
+
+/* 2列の行で、横幅いっぱいに使う項目（バーなど） */
+.row > .span-2 {
+  grid-column: 1 / -1;
+}
+
+/* 補間の方式ごとのスライダー（Frame mix / Motion blur） */
+.interp-group {
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.interp-group-title {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.interp-slider {
+  margin-top: 6px;
+}
+
+.interp-slider label {
+  margin-bottom: 2px;
+}
+
+.slider-hint {
+  font-weight: 400;
+  font-size: .8rem;
+  opacity: .7;
+  margin-left: 8px;
+}
+
+.slider-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.slider-line input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.slider-line output {
+  min-width: 3.2em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 画面上部: 操作ボタンの列（上）＋ディスプレイ ---- */
+.stage {
+  margin-bottom: 12px;
+}
+
+.stage-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.display {
+  position: relative;
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 190px;
+  background: #000;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.display video {
+  display: block;
+  width: 100%;
+  max-height: 52vh;
+  background: #000;
+}
+
+.display video[hidden] {
+  display: none;
+}
+
+.display-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: .95rem;
+  background: #000;
+}
+
+.display-empty[hidden] {
+  display: none;
+}
+
+/* 透明なファイル選択を全面に重ねる（iOS でも確実にタップで開けるように） */
+.display-empty input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.display-switch {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: flex;
+  background: rgba(0, 0, 0, .6);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.display-switch[hidden] {
+  display: none;
+}
+
+.display-switch button {
+  width: auto;
+  padding: 4px 10px;
+  font-size: .8rem;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.display-switch button.active {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.side {
+  display: flex;
+  gap: 6px;
+}
+
+.side-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 40px;
+  padding: 6px 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-3);
+  color: var(--text);
+  text-decoration: none;
+  box-sizing: border-box;
+}
+
+.side-btn .icon {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.side-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .62rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+}
+
+.side-btn.disabled,
+.side-btn:disabled {
+  opacity: .35;
+  pointer-events: none;
+}
+
+.side-btn[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+.result-extra {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.result-extra[hidden] {
+  display: none;
+}
+
+.result-extra .save-hint {
+  margin: 0;
+}
+
+.text-btn {
+  width: auto;
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  font-size: .85rem;
+  background: transparent;
+}
+
+#log {
+  margin: 8px 0 0;
+}
+
+#log[hidden] {
+  display: none;
+}
+
+.tab-panel > .card {
+  margin-bottom: 0;
+}
+
+/* ---- 主な動きの設定（MODE〜終了時スタイル）。メニューは2列 ---- */
+.styles {
+  position: relative;  /* サブメニュー（ポップアップ）の位置の基準 */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.style-row[hidden] {
+  display: none;
+}
+
+.style-name {
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: var(--text-muted);
+}
+
+/* メニュー（上に名前、下に今の値）。タップでサブメニューがポップアップする */
+.menu-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 9px 26px 9px 11px;
+  text-align: left;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+}
+
+.menu-btn .menu-value {
+  max-width: 100%;
+  font-size: .92rem;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.menu-btn .menu-arrow {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  margin-top: -.6em;
+  color: var(--text-muted);
+  transition: transform .12s ease-out;
+}
+
+.menu-btn.open {
+  border-color: var(--accent);
+}
+
+/* サブメニュー: 画面中央に出るパネル。右上の×で閉じる（modes.js が見出しと×を入れる） */
+.submenu {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 70;
+  width: min(92vw, 560px);
+  max-height: 84vh;
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .75);
+  transform: translate(-50%, -50%);
+  animation: submenu-pop .16s cubic-bezier(.2, 1.4, .4, 1);
+}
+
+.submenu[hidden] {
+  display: none;
+}
+
+.submenu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.submenu-title {
+  font-weight: 700;
+}
+
+.submenu-close {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+}
+
+.submenu-close svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+#menuBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, .55);
+}
+
+#menuBackdrop[hidden] {
+  display: none;
+}
+
+@keyframes submenu-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+}
+
+.seg {
+  display: flex;
+  gap: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+.seg button {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  padding: 10px 4px;
+  border: none;
+  border-radius: 0;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: .95rem;
+}
+
+.seg button + button {
+  border-left: 1px solid var(--border-strong);
+}
+
+.seg button.active {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.style-hint {
+  font-size: .8rem;
+  color: var(--text-muted);
+  margin: 6px 0 0;
+}
+
+.style-hint:empty {
+  display: none;
+}
+
+/* ---- 画面下に固定の生成バー ---- */
+.gen-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  background: rgba(11, 11, 11, .94);
+  border-top: 1px solid var(--border);
+}
+
+.gen-bar > * {
+  max-width: 980px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.gen-row {
+  display: flex;
+  gap: 8px;
+}
+
+.gen-row #generateBtn {
+  flex: 1 1 auto;
+  width: auto;
+}
+
+/* 出力設定メニュー（生成ボタンの横）。タップで上に設定が飛び出す */
+.out-menu-btn {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 96px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 6px 10px;
+  line-height: 1.2;
+}
+
+.out-menu-btn small {
+  font-size: .68rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.out-menu-btn[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
+.out-panel {
+  max-height: 60vh;
+  overflow: auto;
+  margin-bottom: 8px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  transform-origin: bottom right;
+  animation: out-panel-pop .16s cubic-bezier(.2, 1.4, .4, 1);
+}
+
+.out-panel[hidden] {
+  display: none;
+}
+
+.out-panel-title {
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+
+@keyframes out-panel-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.gen-bar #progress {
+  margin-top: 4px;
+  margin-bottom: 0;
+  font-size: .82rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gen-bar #progress:empty {
+  display: none;
+}
+
+/* 動画の差し替えボタン（ラベルの中の透明なファイル選択） */
+.side-btn {
+  position: relative;
+  margin: 0;
+  font-weight: inherit;
+}
+
+.side-file {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* ---- MIDIタブ: ディスプレイがピアノロール ---- */
+.roll-pane {
+  display: none;
+  width: 100%;
+  height: 40vh;
+  min-height: 220px;
+}
+
+body.tab-midi .roll-pane {
+  display: block;
+}
+
+body.tab-midi #rangePreview,
+body.tab-midi #outputVideo,
+body.tab-midi #displayEmpty,
+body.tab-midi #displaySwitch {
+  display: none;
+}
+
+.roll-pane .roll-scroll {
+  border: 0;
+  border-radius: 0;
+}
+
+.roll-bar {
+  display: none;
+  margin-top: 8px;
+  gap: 6px;
+  flex-direction: column;
+}
+
+body.tab-midi .roll-bar {
+  display: flex;
+}
+
+.roll-bar-row {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.bpm-field {
+  width: auto;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0 6px;
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 1.05rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.bpm-field small {
+  font-size: .7rem;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.bpm-panel {
+  width: min(84vw, 360px);
+}
+
+.bpm-value {
+  margin: 6px 0 16px;
+  text-align: center;
+  font-size: .95rem;
+  color: var(--text-muted);
+}
+
+.bpm-value span {
+  font-size: 2.6rem;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.bpm-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.bpm-steps button {
+  width: 100%;
+  padding: 12px 0;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-btn {
+  width: auto;
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 8px;
+  font-size: .85rem;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--text);
+}
+
+.bar-btn.icon-only {
+  flex: 0 0 48px;
+}
+
+.bar-btn.active {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+.bar-btn .icon {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bar-btn[hidden] {
+  display: none;
+}
+
+.bar-btn:disabled {
+  opacity: .35;
+}
+
+.bar-spacer {
+  flex: 1 1 0;
+}
+
+#rollPlay .i-stop,
+#rollPlay.playing .i-play {
+  display: none;
+}
+
+#rollPlay.playing .i-stop {
+  display: inline;
+}
+
+/* ---- 操作ボタンの列（ディスプレイの上）: タブごとにボタンを入れ替える ---- */
+body.tab-midi .side-btn:not(.side-midi),
+body.tab-chop .side-btn:not(.side-chop),
+body.tab-video .side-btn:not(.side-video) {
+  display: none;
+}
+
+/* CHOPタブは素材だけを出す（素材｜出力の切り替えは出さない） */
+body.tab-chop #displaySwitch {
+  display: none;
+}
+
+/* ---- 動画（チョップ）の色の丸・選択ボタン・一覧 ---- */
+.vid-dot {
+  flex: 0 0 auto;
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: transparent;
+  border: 1px solid var(--border-strong);
+}
+
+.side-btn.vid-select {
+  flex: 2 1 0;
+  justify-content: flex-start;
+  padding: 6px 10px;
+}
+
+.side-btn.vid-select #vidSelectName {
+  flex: 1 1 auto;
+  font-size: .8rem;
+  letter-spacing: 0;
+  text-align: left;
+}
+
+.vid-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vid-list button b {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vid-list button small {
+  font-weight: 400;
+  opacity: .7;
+}
+
+.vid-add {
+  width: 100%;
+  margin-top: 10px;
+}
+
+/* ---- スクラブバー（○ 今の位置）とクロップバー（○ 開始・● 終了） ---- */
+.range-editor {
+  margin-bottom: 8px;
+}
+
+.bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bar-name {
+  flex: 0 0 38px;
+  font-size: .72rem;
+  color: var(--text-muted);
+}
+
+.bar-row .range-slider {
+  flex: 1 1 auto;
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+/* スクラブはクロップと同じ作り（.range-slider）にして、つまみの端の位置を揃える。トラックのどこを触っても動かせる */
+.range-slider.scrub .range-track {
+  height: 2px;
+  margin-top: -1px;
+  background: var(--border-strong);
+}
+
+.range-slider.scrub input[type="range"] {
+  pointer-events: auto;
+}
+
+.range-slider.scrub input[type="range"]::-webkit-slider-thumb {
+  border-color: var(--text);
+}
+
+.range-slider.scrub input[type="range"]::-moz-range-thumb {
+  border-color: var(--text);
+}
+
+/* 表示範囲の外にあるつまみ（ズーム中）は端に薄く出す */
+.range-slider input.out::-webkit-slider-thumb {
+  opacity: .35;
+}
+
+.range-slider input.out::-moz-range-thumb {
+  opacity: .35;
+}
+
+/* ズーム（スクラブ位置を中心に表示範囲を狭める・広げる） */
+.zoom-row {
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+
+.zoom-row .bar-btn.icon-only {
+  flex: 0 0 40px;
+  min-height: 32px;
+  padding: 4px;
+}
+
+.zoom-label {
+  flex: 1 1 auto;
+  text-align: center;
+  font-size: .75rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 動画の一覧ポップアップの下の設定 */
+.vid-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.vid-settings .field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+}
+
+.vid-settings .field span {
+  font-size: .8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.vid-settings .chop-mode {
+  margin: 0;
+}
+
+/* undo / redo は文字だけ（狭い画面で列からはみ出さないように） */
+.bar-btn.undo-btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 8px;
+}
+
+.bar-btn.undo-btn .icon {
+  display: none;
+}
+
+/* 終了のつまみは塗りつぶし（●） */
+#clipEndSlider::-webkit-slider-thumb {
+  background: var(--accent);
+}
+
+#clipEndSlider::-moz-range-thumb {
+  background: var(--accent);
+}
+
+/* ---- VIDEOタブ先頭のスクラブ・クロップ（見出しのタップで表示／非表示） ---- */
+.fold-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  background: none;
+  border: none;
+  text-align: left;
+}
+
+.fold-head span:nth-child(2) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fold-head[aria-expanded="false"] .fold-arrow {
+  transform: rotate(-90deg);
+}
+
+.fold-head + #videoEditorSlot {
+  margin-top: 6px;
+}
+
+/* ---- トラック選択のポップアップ ---- */
+.track-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.track-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.track-hint {
+  font-size: .78rem;
+  color: var(--text-muted);
+}
+
+.track-toolbar-btns {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.track-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.track-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+}
+
+.track-check {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid currentColor;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: .55;
+}
+
+.track-check svg {
+  width: 12px;
+  height: 12px;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  opacity: 0;
+}
+
+.track-list button.active .track-check {
+  opacity: 1;
+}
+
+.track-list button.active .track-check svg {
+  opacity: 1;
+}
+
+.track-list button b {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.track-list button small {
+  flex: 0 0 auto;
+  font-weight: 400;
+  white-space: nowrap;
+  opacity: .75;
+}
+
+.track-list button.active {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+.track-list button:disabled {
+  opacity: .4;
+}
+
+.track-footer {
+  flex: 0 0 auto;
+  padding-top: 10px;
+}
+
+.track-apply {
+  width: 100%;
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.track-apply:disabled {
+  background: var(--surface-2);
+  color: var(--text-muted);
+  border-color: var(--border);
+  opacity: .6;
+}
+
+/* ---- ピアノロールの選択メニュー（copy / delete / more）と paste ---- */
+#rollCanvas {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.roll-pop {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .6);
+}
+
+.roll-pop[hidden],
+body:not(.tab-midi) .roll-pop {
+  display: none;
+}
+
+.roll-pop-row {
+  display: flex;
+  gap: 4px;
+}
+
+.roll-pop-row[hidden] {
+  display: none;
+}
+
+.roll-pop button {
+  width: auto;
+  padding: 7px 10px;
+  font-size: .85rem;
+  white-space: nowrap;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+}
+
+/* ログのコピー・共有・拡大 */
+.log-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+
+.log-tools[hidden] {
+  display: none;
+}
+
+#log {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+#log.big {
+  height: 70vh;
+}
+
+/* ---- PWA 更新バナー・設定内の更新操作 ---- */
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  margin-bottom: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  font-size: .85rem;
+}
+
+.update-banner[hidden] {
+  display: none;
+}
+
+.update-banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text);
+}
+
+.update-banner-btn {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 5px 12px;
+  font-size: .82rem;
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+.update-banner-close {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+}
+
+.update-banner-close .icon {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-width: 2;
+  fill: none;
+}
+
+.pwa-settings {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.pwa-settings[hidden] {
+  display: none;
+}
+
+.pwa-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}

@@ -1,0 +1,8 @@
+dist/
+_trash/
+_site/
+.claude/
+CLAUDE.md
+SESSION_HANDOFF.md
+PIANOROLL_SPEC.md
+tools/build_tester.py
