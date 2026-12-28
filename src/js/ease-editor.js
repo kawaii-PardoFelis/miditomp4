@@ -1,4 +1,4 @@
-import { EASE_LABELS, EASE_TYPES, clampHandle, cloneEaseSpec, defaultEaseSpec, describeEaseParams, easeThumbPath, isLinearEase, makeEasing, strokeToCurve } from './easing.js';
+import { EASE_LABELS, EASE_TYPES, clampHandle, cloneEaseSpec, defaultEaseSpec, describeEaseParams, easeThumbPath, isLinearEase, linearCurve, makeEasing, strokeToCurve } from './easing.js';
 import { drawEaseGraph, graphLayout } from './ease-graph.js';
 
 // ---------------------------------------------------------------
@@ -40,7 +40,10 @@ function build() {
     <div class="ease-preview" aria-hidden="true"><span class="ease-preview-dot"></span></div>
     <p class="ease-param"></p>
     <div class="seg ease-types">${EASE_TYPES.map(t => `<button type="button" data-type="${t}">${EASE_LABELS[t]}</button>`).join('')}</div>
-    <button type="button" class="ease-done">Done</button>`;
+    <div class="ease-actions">
+      <button type="button" class="ease-linear">直線（一定）</button>
+      <button type="button" class="ease-done">Done</button>
+    </div>`;
 
   document.body.append(backdrop, panel);
 
@@ -52,12 +55,21 @@ function build() {
     dot: panel.querySelector('.ease-preview-dot'),
     param: panel.querySelector('.ease-param'),
     types: panel.querySelector('.ease-types'),
+    linear: panel.querySelector('.ease-linear'),
     done: panel.querySelector('.ease-done')
   };
 
   panel.querySelector('.submenu-close').addEventListener('click', () => close(false));
   backdrop.addEventListener('click', () => close(false));
   ui.done.addEventListener('click', () => close(true));
+  ui.linear.addEventListener('click', () => {
+    if (!draft) return;
+    draft.type = 'bezier';
+    draft.handles.bezier = [{ x: 1 / 3, y: 1 / 3 }, { x: 2 / 3, y: 2 / 3 }];
+    draft.curve = linearCurve();
+    rawStroke = null;
+    update();
+  });
 
   ui.types.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-type]');

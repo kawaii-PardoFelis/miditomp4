@@ -181,20 +181,33 @@ export function createClipCursor({ clips, eventClips, playMode, shortVideoMode, 
   const speedFn = typeof speedEase === 'string' ? SPEED_EASES[speedEase] || null
     : speedEase && typeof speedEase.g === 'function' && typeof speedEase.d === 'function' ? speedEase : null;
   const unit = 30 / (Number.isFinite(fps) && fps > 0 ? fps : 30);
-  // 時間制御の効く長さ（出力コマ数）。ノートの頭からこの長さだけイージングで速さを変え、その後は一定。
+  // 時間制御の効く長さ（出力コマ数）。
+  // hold=true: 頭からこの長さの間にイージングで最後まで進み切り、残りは停止
+  // hold=false: 頭からこの長さだけイージングで速さを変え、その後は一定速
   // 指定なし（ノート全体）か、ノートより長いときはノート全体
   const spanSec = speedFn && Number.isFinite(speedEase.seconds) && speedEase.seconds > 0 ? speedEase.seconds : null;
   const spanFrames = spanSec ? Math.max(1, Math.round(spanSec * (Number.isFinite(fps) && fps > 0 ? fps : 30))) : Infinity;
-  // 進み具合 k（0〜total コマ）をイージングで歪めた位置（コマ単位）。効く長さの後はそのまま
+  const holdAfterSpan = !!(speedFn && speedEase.hold && Number.isFinite(spanFrames));
+  // 進み具合 k（0〜total コマ）をイージングで歪めた位置（コマ単位）
   function easedK(k, total) {
     const L = Math.min(total, spanFrames);
-    if (!(L > 0) || k >= L) return k;
+    if (!(L > 0)) return k;
+    if (holdAfterSpan) {
+      if (k >= L) return total;
+      return speedFn.g(Math.max(0, k) / L) * total;
+    }
+    if (k >= L) return k;
     return speedFn.g(Math.max(0, k) / L) * L;
   }
-  // 位置 k（コマ単位）での速さの倍率（平均は1）。効く長さの後は1
+  // 位置 k（コマ単位）での速さの倍率（平均は1）。hold時は効く長さの間に total/L 倍で進み切ってその後は0
   function easedSpeed(k, total) {
     const L = Math.min(total, spanFrames);
-    if (!(L > 0) || k >= L) return 1;
+    if (!(L > 0)) return 1;
+    if (holdAfterSpan) {
+      if (k >= L) return 0;
+      return speedFn.d(Math.max(0, k) / L) * (total / L);
+    }
+    if (k >= L) return 1;
     return speedFn.d(Math.max(0, k) / L);
   }
   const motionBlur = mix.style === 'motionblur';

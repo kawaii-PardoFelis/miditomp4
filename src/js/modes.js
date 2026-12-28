@@ -70,8 +70,9 @@ function speedEaseName(spec) {
 // ---- 時間制御の設定: イージングが効く長さ（note: ノート全体 / seconds: 秒数 / bars: 小節単位。今の BPM で秒に直す） ----
 const SPEED_SPAN_KEY = 'miditomp4.speedspan.v1';
 const SPEED_SPAN_MODES = ['note', 'seconds', 'bars'];
+const SPEED_AFTER_MODES = ['hold', 'linear'];
 const BAR_DIVS = [1, 2, 4, 8, 16, 32, 64];
-const speedSpan = { mode: 'note', seconds: 0.3, barDiv: 4, barCount: 1, preview: true };
+const speedSpan = { mode: 'note', seconds: 0.3, barDiv: 4, barCount: 1, after: 'hold', preview: true };
 
 try {
   const saved = JSON.parse(localStorage.getItem(SPEED_SPAN_KEY) || 'null');
@@ -80,6 +81,7 @@ try {
     if (Number.isFinite(saved.seconds) && saved.seconds > 0) speedSpan.seconds = saved.seconds;
     if (BAR_DIVS.includes(saved.barDiv)) speedSpan.barDiv = saved.barDiv;
     if (Number.isInteger(saved.barCount) && saved.barCount > 0) speedSpan.barCount = saved.barCount;
+    if (SPEED_AFTER_MODES.includes(saved.after)) speedSpan.after = saved.after;
     speedSpan.preview = saved.preview !== false;
   }
 } catch (_) {
@@ -100,12 +102,15 @@ function speedSpanSeconds() {
 
 function speedSpanName() {
   const sec = speedSpanSeconds();
-  return sec === null ? '' : ` / ${sec.toFixed(2)}秒`;
+  if (sec === null) return '';
+  return ` / ${sec.toFixed(2)}秒${speedSpan.after === 'hold' ? '・止まる' : '・一定速'}`;
 }
 
-// 生成処理用: 一定なら null、それ以外は { g: 進み具合→再生位置の割合（0〜1）, d: その速さ（g の微分）, name }
+// 生成処理用: 一定かつ止まる指定なしなら null、それ以外は { g, d, seconds, hold, name }
 export function getSpeedEase() {
-  if (isLinearEase(speedEase)) return null;
+  const seconds = speedSpanSeconds();
+  const hold = seconds !== null && speedSpan.after === 'hold';
+  if (isLinearEase(speedEase) && !hold) return null;
   const f = makeEasing(speedEase, true);
   const g = u => Math.min(1, Math.max(0, f(Math.min(1, Math.max(0, u)))));
   const H = 1e-3;
@@ -114,9 +119,8 @@ export function getSpeedEase() {
     const b = Math.min(1, u + H);
     return (g(b) - g(a)) / (b - a);
   };
-  // seconds: 頭からこの秒数だけイージングで速さを変え、その後は一定（null ならノート全体）
-  const seconds = speedSpanSeconds();
-  return { g, d, seconds, name: speedEaseName(speedEase) + speedSpanName() };
+  // seconds: 効く長さ（秒。null ならノート全体）、hold: true なら効く長さの間に最後まで進んで停止
+  return { g, d, seconds, hold, name: speedEaseName(speedEase) + speedSpanName() };
 }
 
 // 開いているサブメニューのセグメントID（null なら全部閉じている。保存はしない）
@@ -186,7 +190,10 @@ function apply() {
     const seg = document.getElementById(segId);
     const active = seg?.querySelector('button.active');
     let value = active ? active.textContent.trim() : '';
-    if (segId === 'foldSpeed') value = speedEaseName(speedEase) + (isLinearEase(speedEase) ? '' : speedSpanName());
+    if (segId === 'foldSpeed') {
+      const holdActive = speedSpanSeconds() !== null && speedSpan.after === 'hold';
+      value = speedEaseName(speedEase) + (!isLinearEase(speedEase) || holdActive ? speedSpanName() : '');
+    }
     if (segId === 'foldInterp') value = interpName();
     menuBtn.querySelector('.menu-value').textContent = value;
 
@@ -350,18 +357,20 @@ createEaseButton($('speedEaseBtn'), {
   label: spec => (isLinearEase(spec) ? 'Bezier（直線＝一定）' : EASE_LABELS[spec.type])
 });
 
-// 時間制御の設定パネル（効く長さ）
+// 時間制御の設定パネル（効く長さ・終わったあと）
 function initSpeedSpanUI() {
   const modeEl = $('speedSpanMode');
   const secEl = $('speedSpanSeconds');
   const divEl = $('speedSpanBarDiv');
   const countEl = $('speedSpanBarCount');
+  const afterEl = $('speedAfterMode');
   if (!modeEl || !secEl || !divEl || !countEl) return;
 
   modeEl.value = speedSpan.mode;
   secEl.value = speedSpan.seconds.toFixed(2);
   divEl.value = String(speedSpan.barDiv);
   countEl.value = String(speedSpan.barCount);
+  if (afterEl) afterEl.value = speedSpan.after;
   makeScrub(secEl);
   makeScrub(countEl);
 
@@ -376,6 +385,16 @@ function initSpeedSpanUI() {
   function sync() {
     $('speedSpanSecondsRow').hidden = speedSpan.mode !== 'seconds';
     $('speedSpanBarsRow').hidden = speedSpan.mode !== 'bars';
+    const afterRow = $('speedAfterRow');
+    if (afterRow) afterRow.hidden = speedSpan.mode === 'note';
+    const hint = $('speedSpanHint');
+    if (hint) {
+      hint.textContent = speedSpan.mode === 'note'
+        ? 'ノート全体に対してイージングで再生速度を変えます。'
+        : speedSpan.after === 'hold'
+          ? 'ノートの頭からこの長さの間にイージングで最後まで進み、残りの時間は最後の絵で止まります。ノートより長いときはノート全体に効きます。'
+          : 'ノートの頭からこの長さだけイージングで速さを変え、その後は一定の速さで再生します。ノートより長いときはノート全体に効きます。';
+    }
     const sec = barsToSeconds(speedSpan.barCount, speedSpan.barDiv, currentBpm());
     $('speedSpanBarInfo').textContent = `＝ ${sec.toFixed(3)}秒（BPM ${currentBpm()}）`;
     apply();
@@ -389,11 +408,12 @@ function initSpeedSpanUI() {
     if (BAR_DIVS.includes(div)) speedSpan.barDiv = div;
     const count = Math.round(Number(countEl.value));
     if (Number.isFinite(count) && count > 0) speedSpan.barCount = count;
+    if (afterEl && SPEED_AFTER_MODES.includes(afterEl.value)) speedSpan.after = afterEl.value;
     saveSpan();
     sync();
   }
 
-  for (const el of [modeEl, secEl, divEl, countEl]) {
+  for (const el of [modeEl, secEl, divEl, countEl, afterEl].filter(Boolean)) {
     el.addEventListener('input', read);
     el.addEventListener('change', read);
   }
@@ -455,7 +475,12 @@ function initSpeedPreview(saveSpan) {
     const N = 60 / currentBpm();
     const L = ease ? Math.min(N, span ?? N) : 0;
     // ノートの中の時刻 u（秒）での再生位置（0〜1。ノート内の割合）
-    const posIn = (u, withEase) => (withEase && ease && u < L ? ease.g(u / L) * L : u) / N;
+    // notes.js の createClipCursor（easedK）と式を揃える
+    const posIn = (u, withEase) => {
+      if (!withEase || !ease) return u / N;
+      if (ease.hold) return u < L ? ease.g(u / L) : 1;
+      return (u < L ? ease.g(u / L) * L : u) / N;
+    };
     // 奇数番目のノートは逆再生（右端から左へ戻る）
     const dirPos = (i, p) => (i % 2 ? 1 - p : p);
     // 全体の時刻 T での表示位置（0〜1）
@@ -553,7 +578,7 @@ function initSpeedPreview(saveSpan) {
 
     ctx.fillStyle = '#8c8c8c';
     const info = ease
-      ? `1/4＝${N.toFixed(2)}秒（BPM ${currentBpm()}）・効く長さ ${span === null || span >= N ? 'ノート全体' : `${L.toFixed(2)}秒`}`
+      ? `1/4＝${N.toFixed(2)}秒（BPM ${currentBpm()}）・効く長さ ${span === null || span >= N ? 'ノート全体' : `${L.toFixed(2)}秒（${ease.hold ? '止まる' : '一定速'}）`}`
       : '時間制御は一定（カーブが直線）';
     ctx.fillText(info, pad, h * 0.93);
 

@@ -645,7 +645,20 @@ button:disabled {
   font-size: .8rem;
 }
 
+.ease-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ease-linear {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 0 14px;
+}
+
 .ease-done {
+  flex: 1 1 auto;
+  width: auto;
   background: var(--accent);
   color: var(--accent-text);
   font-weight: 700;

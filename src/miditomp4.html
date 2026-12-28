@@ -182,7 +182,14 @@
             <input type="number" id="speedSpanBarCount" value="1" min="1" max="64" step="1" data-drag="0.05" aria-label="いくつ分">
             <span id="speedSpanBarInfo" class="fx-bar-info"></span>
           </div>
-          <p class="roll-hint">ノートの頭からこの長さだけイージングで速さを変え、その後は一定の速さで再生します。ノートより長いときはノート全体に効きます。</p>
+          <div id="speedAfterRow" hidden>
+            <label for="speedAfterMode">終わったあと</label>
+            <select id="speedAfterMode">
+              <option value="hold" selected>止まる（最後まで進んで停止）</option>
+              <option value="linear">一定速で続く</option>
+            </select>
+          </div>
+          <p class="roll-hint" id="speedSpanHint">ノートの頭からこの長さの間にイージングで最後まで進み、残りの時間は最後の絵で止まります。ノートより長いときはノート全体に効きます。</p>
         </div>
 
         <div class="span-2">
