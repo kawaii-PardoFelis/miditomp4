@@ -232,6 +232,7 @@ export async function generateWithWebCodecs({
   freezeSeconds,
   audioEnabled,
   audioTimingMode,
+  audioWave = 'square',
   lastMultiplier,
   allowSilentFallback = false,
   signal = null
@@ -554,7 +555,7 @@ export async function generateWithWebCodecs({
 
     try {
       const buffer = await renderAudioOffline({
-        groups, noteFrames, fps, audioTimingMode, lastMultiplier,
+        groups, noteFrames, fps, audioTimingMode, audioWave, lastMultiplier,
         freezeSeconds: partial ? 0 : freezeSeconds,
         totalSeconds: encodedSeconds,
         sampleRate: SAMPLE_RATE

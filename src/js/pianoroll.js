@@ -1,7 +1,7 @@
 import { state } from './state.js';
 import { $, isIOS, log } from './util.js';
 import { Midi } from './vendor.js';
-import { midiToFreq } from './audio.js';
+import { midiToFreq, normalizeWave, waveGainScale } from './audio.js';
 import { formatNotesDetail, formatTrackDetail, mergeMidiTrackNotes } from './notes.js';
 import { getChopNames, vidColor } from './range.js';
 import { closeMenu, openPopup, setSwitchStyle } from './modes.js';
@@ -508,17 +508,23 @@ export function getPreviewCtx() {
   return previewCtx;
 }
 
+function rollAudioWave() {
+  return normalizeWave($('audioWave')?.value);
+}
+
 export function playTone(ctx, midi, when, dur, vol = 0.25) {
   const osc = ctx.createOscillator();
   const g = ctx.createGain();
+  const wave = rollAudioWave();
+  const peak = vol * waveGainScale(wave);
   const attack = Math.min(0.005, dur * 0.2);
   const release = Math.min(0.02, dur * 0.3);
 
-  osc.type = 'sine';
+  osc.type = wave;
   osc.frequency.value = midiToFreq(midi);
   g.gain.setValueAtTime(0, when);
-  g.gain.linearRampToValueAtTime(vol, when + attack);
-  g.gain.setValueAtTime(vol, when + Math.max(attack, dur - release));
+  g.gain.linearRampToValueAtTime(peak, when + attack);
+  g.gain.setValueAtTime(peak, when + Math.max(attack, dur - release));
   g.gain.linearRampToValueAtTime(0, when + dur);
 
   osc.connect(g);
@@ -571,6 +577,8 @@ export function rollPlay(fromBeat = 0) {
 
   const t0 = ctx.currentTime + 0.08 - fromBeat * spBeat;
   const endBeat = Math.max(...roll.notes.map(n => n.start + n.len));
+  const wave = rollAudioWave();
+  const peak = 0.2 * waveGainScale(wave);
 
   for (const n of roll.notes) {
     // もう鳴り終わった音は飛ばし、途中の音は残りだけ鳴らす
@@ -582,11 +590,11 @@ export function rollPlay(fromBeat = 0) {
     const when = t0 + from * spBeat;
     const dur = Math.max(0.03, (n.start + n.len - from) * spBeat);
 
-    osc.type = 'sine';
+    osc.type = wave;
     osc.frequency.value = midiToFreq(n.midi);
     g.gain.setValueAtTime(0, when);
-    g.gain.linearRampToValueAtTime(0.2, when + 0.004);
-    g.gain.setValueAtTime(0.2, when + Math.max(0.004, dur - 0.015));
+    g.gain.linearRampToValueAtTime(peak, when + 0.004);
+    g.gain.setValueAtTime(peak, when + Math.max(0.004, dur - 0.015));
     g.gain.linearRampToValueAtTime(0, when + dur);
 
     osc.connect(g);

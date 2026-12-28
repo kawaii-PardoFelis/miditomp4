@@ -1,6 +1,6 @@
 import { get2DContext, log, progressEl, sleep } from './util.js';
 import { computeFlips, computeReverses, createClipCursor } from './notes.js';
-import { scheduleAudioTimeline } from './audio.js';
+import { normalizeWave, scheduleAudioTimeline } from './audio.js';
 import { createEffectTimeline, describeEffect, drawSourceFrame } from './effects.js';
 import { createFlowInterpolator } from './flow.js';
 import { createMixer, describeInterpSettings } from './mix.js';
@@ -29,6 +29,7 @@ export async function generateWithMediaRecorder({
   freezeSeconds,
   audioEnabled,
   audioTimingMode,
+  audioWave = 'square',
   lastMultiplier,
   forceSimpleStart,
   signal = null
@@ -137,7 +138,7 @@ export async function generateWithMediaRecorder({
           osc = audioCtx.createOscillator();
           gain = audioCtx.createGain();
 
-          osc.type = 'sine';
+          osc.type = normalizeWave(audioWave);
           osc.frequency.value = 440;
           gain.gain.value = 0;
 
@@ -391,6 +392,7 @@ export async function generateWithMediaRecorder({
         noteFrames,
         fps,
         audioTimingMode,
+        audioWave,
         lastMultiplier,
         baseTime,
         freezeDuration: (freezeFrameCount + TAIL_PADDING_FRAMES) / fps

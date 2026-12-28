@@ -545,6 +545,7 @@ $('generateBtn').addEventListener('click', async () => {
     const shortVideoMode = $('shortVideoMode')?.value || 'freeze';
     const audioEnabled = $('audioEnabled')?.checked ?? false;
     const audioTimingMode = $('audioTimingMode')?.value || 'note';
+    const audioWave = $('audioWave')?.value || 'square';
     const chopMode = $('chopMode')?.value || 'sequence';
     const extractFpsRaw = Number($('extractFps')?.value);
     const extractFps = Number.isFinite(extractFpsRaw) && extractFpsRaw > 0 ? extractFpsRaw : null;
@@ -741,6 +742,7 @@ $('generateBtn').addEventListener('click', async () => {
       freezeSeconds: freezeSecondsDefault,
       audioEnabled,
       audioTimingMode,
+      audioWave,
       lastMultiplier,
       signal
     };

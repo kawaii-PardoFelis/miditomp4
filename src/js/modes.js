@@ -124,12 +124,40 @@ export function getSpeedEase() {
 }
 
 // 開いているサブメニューのセグメントID（null なら全部閉じている。保存はしない）
-// フレーム補間のメニューに出す、今の補間方式（Frame mix・Motion blur ＋ なし / クロスフェード・フロー）
+// 補間の種類・方式の表示名
 function interpName() {
   const kind = $('frameInterp')?.value;
   const KIND = { none: 'なし', blend: 'なめらか', flow: 'OpenCV', flowown: '自前推定' };
   const style = $('interpStyle')?.value === 'motionblur' ? 'Motion blur' : 'Frame mix';
   return `${style} / ${KIND[kind || 'none'] || kind}`;
+}
+
+// 簡易音声の波形設定（保存・メニュー表示）
+const AUDIO_STORAGE_KEY = 'miditomp4.audio.v1';
+const AUDIO_WAVE_LABELS = { square: 'Square', sine: 'Sine', triangle: 'Triangle', sawtooth: 'Sawtooth' };
+{
+  const waveEl = $('audioWave');
+  try {
+    const saved = JSON.parse(localStorage.getItem(AUDIO_STORAGE_KEY) || 'null');
+    if (waveEl && saved?.wave && AUDIO_WAVE_LABELS[saved.wave]) waveEl.value = saved.wave;
+  } catch (_) {
+    // 読めなければ既定値（Square）
+  }
+  waveEl?.addEventListener('change', () => {
+    try {
+      localStorage.setItem(AUDIO_STORAGE_KEY, JSON.stringify({ wave: waveEl.value }));
+    } catch (_) {
+      // noop
+    }
+    apply();
+  });
+  $('audioEnabled')?.addEventListener('change', () => apply());
+}
+
+function audioMenuName() {
+  if (!$('audioEnabled')?.checked) return 'オフ';
+  const w = $('audioWave')?.value || 'square';
+  return AUDIO_WAVE_LABELS[w] || w;
 }
 
 let openMenu = null;
@@ -195,6 +223,7 @@ function apply() {
       value = speedEaseName(speedEase) + (!isLinearEase(speedEase) || holdActive ? speedSpanName() : '');
     }
     if (segId === 'foldInterp') value = interpName();
+    if (segId === 'foldSine') value = audioMenuName();
     menuBtn.querySelector('.menu-value').textContent = value;
 
     const open = openMenu === segId;

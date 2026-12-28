@@ -344,15 +344,25 @@
     <div class="card styles">
       <div class="style-row">
         <button type="button" class="menu-btn" data-menu="foldSine" aria-expanded="false">
-          <span class="style-name">サイン波</span><span class="menu-value"></span><span class="menu-arrow">▸</span>
+          <span class="style-name">簡易音声</span><span class="menu-value"></span><span class="menu-arrow">▸</span>
         </button>
         <div class="submenu" hidden>
       <div class="row">
         <div>
           <label class="checkboxLabel">
             <input type="checkbox" id="audioEnabled" checked>
-            簡易サイン波
+            簡易音声を付ける
           </label>
+        </div>
+
+        <div>
+          <label for="audioWave">波形</label>
+          <select id="audioWave">
+            <option value="square" selected>Square（矩形波・聞き取りやすい）</option>
+            <option value="sine">Sine（サイン波）</option>
+            <option value="triangle">Triangle（三角波）</option>
+            <option value="sawtooth">Sawtooth（ノコギリ波）</option>
+          </select>
         </div>
 
         <div>
