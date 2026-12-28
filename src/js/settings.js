@@ -4,7 +4,7 @@ import { $, isIOS, log, setIosUnlocked } from './util.js';
 // 設定（タブ列の右上の歯車）とアプリ名・バージョンの表示
 // ---------------------------------------------------------------
 export const APP_NAME = 'miditomp4';
-export const APP_VERSION = '0.0.0';
+export const APP_VERSION = '0.0.1';
 
 const SETTINGS_KEY = 'miditomp4.settings.v1';
 const VALID_ENCODER_MODES = ['auto', 'webcodecs', 'recorder'];
