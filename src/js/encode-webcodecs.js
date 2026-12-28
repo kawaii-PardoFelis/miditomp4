@@ -9,6 +9,80 @@ import { createMixer, describeInterpSettings } from './mix.js';
 // ---------------------------------------------------------------
 // WebCodecs route（実時間を待たずに高速エンコード）
 // ---------------------------------------------------------------
+// AudioEncoder 非対応端末（iOS 16 / iPhone 8 等）向けの軽量 WASM AAC-LC エンコーダ（約471KB・依存なし・オンデマンド読込）
+const WASM_AAC_URL = 'https://cdn.jsdelivr.net/npm/@audio/encode-aac@1.3.0/src/aac.wasm.js';
+const WASM_AAC_TIMEOUT_MS = 30000;
+let wasmAacPromise = null;
+
+async function loadWasmAacEncoder() {
+  if (!wasmAacPromise) {
+    wasmAacPromise = (async () => {
+      log('AudioEncoder(AAC)未対応のため軽量 WASM AAC エンコーダを読み込み中…（初回約470KB）');
+      const t0 = performance.now();
+      const mod = await Promise.race([
+        import(WASM_AAC_URL),
+        sleep(WASM_AAC_TIMEOUT_MS).then(() => { throw new Error('WASM AAC 読み込みタイムアウト'); })
+      ]);
+      const create = mod?.default;
+      if (typeof create !== 'function') throw new Error('WASM AAC モジュール形式不正');
+      const instance = await create();
+      log(`WASM AAC エンコーダ準備完了（${Math.round(performance.now() - t0)}ms）`);
+      return instance;
+    })().catch((e) => {
+      wasmAacPromise = null;
+      throw e;
+    });
+  }
+  return wasmAacPromise;
+}
+
+// ADTS フレーム列から生 AAC ペイロードを順番に取り出して muxer へ投入する
+function feedAdtsToMuxer(adtsBytes, { muxer, sampleRate, frameLen, skipFrames }) {
+  const frameUs = Math.round((frameLen / sampleRate) * 1e6);
+  let off = 0;
+  let seen = 0;
+  let chunks = 0;
+  let bytes = 0;
+  let ascHex = '';
+
+  while (off + 7 <= adtsBytes.length) {
+    if (adtsBytes[off] !== 0xFF || (adtsBytes[off + 1] & 0xF6) !== 0xF0) {
+      throw new Error(`ADTS同期ヘッダ不正（offset=${off}）`);
+    }
+    const hdrLen = (adtsBytes[off + 1] & 1) ? 7 : 9;
+    const totalLen = ((adtsBytes[off + 3] & 3) << 11) | (adtsBytes[off + 4] << 3) | ((adtsBytes[off + 5] >> 5) & 7);
+    if (totalLen < hdrLen || off + totalLen > adtsBytes.length) {
+      throw new Error(`ADTSフレーム長不正（len=${totalLen}, offset=${off}）`);
+    }
+
+    if (seen >= skipFrames) {
+      const payload = adtsBytes.subarray(off + hdrLen, off + totalLen);
+      let outMeta;
+      if (chunks === 0) {
+        const asc = ascFromAdts(adtsBytes.subarray(off, off + hdrLen));
+        ascHex = Array.from(asc).map(x => x.toString(16).padStart(2, '0')).join('');
+        outMeta = {
+          decoderConfig: {
+            codec: 'mp4a.40.2',
+            sampleRate,
+            numberOfChannels: 1,
+            description: asc
+          }
+        };
+      }
+      const timestamp = Math.round(((chunks * frameLen) / sampleRate) * 1e6);
+      muxer.addAudioChunkRaw(payload, 'key', timestamp, frameUs, outMeta);
+      chunks++;
+      bytes += payload.length;
+    }
+
+    seen++;
+    off += totalLen;
+  }
+
+  return { chunks, bytes, ascHex, skipped: Math.min(seen, skipFrames) };
+}
+
 export function hasWebCodecsVideo() {
   return typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
 }
@@ -182,21 +256,29 @@ export async function generateWithWebCodecs({
 
   const SAMPLE_RATE = 48000;
   let audioConfig = null;
+  let wasmAac = null;
 
   if (audioEnabled) {
     audioConfig = await pickAudioEncoderConfig(SAMPLE_RATE);
 
     if (!audioConfig) {
-      if (allowSilentFallback) {
-        log('AudioEncoder(AAC)未対応のため音声なしで WebCodecs 高速モードを実行します');
-      } else {
-        // 音声ありを維持するため、従来方式に任せる
-        throw new Error('AudioEncoder(AAC)未対応のため音声付き高速モード不可');
+      try {
+        wasmAac = await loadWasmAacEncoder();
+      } catch (e) {
+        log(`WASM AAC 読み込み失敗: ${e?.message || e}`);
+        if (allowSilentFallback) {
+          log('音声エンコーダを利用できないため音声なしで WebCodecs 高速モードを実行します');
+        } else {
+          // 音声ありを維持するため、従来方式に任せる
+          throw new Error('AudioEncoder(AAC)未対応かつ WASM AAC 読込不可のため音声付き高速モード不可');
+        }
       }
     }
   }
 
-  log(`WebCodecs高速モードで生成します（${videoConfig.codec}${audioConfig ? ' + AAC' : '（音声なし）'}）`);
+  const hasAudio = !!(audioConfig || wasmAac);
+  const audioLabel = audioConfig ? ' + AAC' : wasmAac ? ' + AAC(WASM)' : '（音声なし）';
+  log(`WebCodecs高速モードで生成します（${videoConfig.codec}${audioLabel}）`);
 
   const noteTotalFrames = noteFrames.reduce((a, b) => a + b, 0);
   const freezeFrameCount = Math.max(0, Math.round(freezeSeconds * fps));
@@ -205,7 +287,7 @@ export async function generateWithWebCodecs({
   const muxer = new Muxer({
     target: new ArrayBufferTarget(),
     video: { codec: 'avc', width, height, frameRate: Math.round(fps) },
-    audio: audioConfig ? { codec: 'aac', numberOfChannels: 1, sampleRate: SAMPLE_RATE } : undefined,
+    audio: hasAudio ? { codec: 'aac', numberOfChannels: 1, sampleRate: SAMPLE_RATE } : undefined,
     fastStart: 'in-memory',
     firstTimestampBehavior: 'offset'
   });
@@ -464,7 +546,7 @@ export async function generateWithWebCodecs({
     + (flowDirectFrames ? ` / 補間画像を直接エンコード${flowDirectFrames}枚` : ''));
 
   // ---- 音声（映像で実際に書けた秒数分だけレンダリングして入れる）----
-  if (audioConfig) {
+  if (hasAudio) {
     progressEl.textContent = partial ? '作成済みデータの音声をレンダリング中...' : 'ステップ3/3: 音声をレンダリング中...';
 
     let audioErr = null;
@@ -477,67 +559,6 @@ export async function generateWithWebCodecs({
         totalSeconds: encodedSeconds,
         sampleRate: SAMPLE_RATE
       });
-
-      // Safari（iPadOS など）の AAC は、設定情報（description）が無い・ADTS ヘッダ付き・長さ（duration）が無い、
-      // のどれかで出てくることがあり、そのまま mp4 に入れると音が鳴らない。ここで生の AAC と設定情報に揃えてから入れる
-      const aacStats = { chunks: 0, bytes: 0, adts: false, desc: '', durationMissing: false };
-      const frameUs = Math.round((1024 / SAMPLE_RATE) * 1e6);
-
-      audioEncoder = new AudioEncoder({
-        output: (chunk, meta) => {
-          try {
-            let bytes = new Uint8Array(chunk.byteLength);
-            chunk.copyTo(bytes);
-
-            const adtsHead = isAdtsHeader(bytes);
-            if (aacStats.chunks === 0) {
-              aacStats.adts = adtsHead;
-              const d = meta?.decoderConfig?.description;
-              aacStats.desc = d ? `${d.byteLength}バイト` : 'なし';
-            }
-            let asc = null;
-            if (adtsHead) {
-              asc = ascFromAdts(bytes);
-              bytes = bytes.subarray((bytes[1] & 1) ? 7 : 9);
-            }
-
-            let outMeta;
-            if (meta?.decoderConfig || aacStats.chunks === 0) {
-              const dc = meta?.decoderConfig || {};
-              const fromDesc = (!adtsHead && dc.description && dc.description.byteLength > 0)
-                ? ascFromDescription(dc.description)
-                : null;
-              const desc = fromDesc || asc || makeAacAsc(SAMPLE_RATE, 1);
-              if (aacStats.chunks === 0) {
-                aacStats.asc = Array.from(desc).map(x => x.toString(16).padStart(2, '0')).join('');
-              }
-              outMeta = {
-                decoderConfig: {
-                  codec: dc.codec || 'mp4a.40.2',
-                  sampleRate: dc.sampleRate || SAMPLE_RATE,
-                  numberOfChannels: dc.numberOfChannels || 1,
-                  description: desc
-                }
-              };
-            }
-
-            let duration = chunk.duration;
-            if (!duration) {
-              duration = frameUs;
-              aacStats.durationMissing = true;
-            }
-
-            muxer.addAudioChunkRaw(bytes, chunk.type, chunk.timestamp, duration, outMeta);
-            aacStats.chunks++;
-            aacStats.bytes += bytes.length;
-          } catch (e) {
-            audioErr = e;
-          }
-        },
-        error: (e) => { audioErr = e; }
-      });
-
-      audioEncoder.configure(audioConfig);
 
       const pcm = buffer.getChannelData(0);
       // 途中打ち切り時は末尾 10ms をフェードアウトしてクリック音を防ぐ
@@ -553,32 +574,151 @@ export async function generateWithWebCodecs({
         const v = Math.abs(pcm[i]);
         if (v > peak) peak = v;
       }
-      const CHUNK = 1024;
 
-      for (let off = 0; off < pcm.length; off += CHUNK) {
-        const n = Math.min(CHUNK, pcm.length - off);
-        const data = new AudioData({
-          format: 'f32-planar',
-          sampleRate: SAMPLE_RATE,
-          numberOfFrames: n,
-          numberOfChannels: 1,
-          timestamp: Math.round((off / SAMPLE_RATE) * 1e6),
-          data: pcm.slice(off, off + n)
+      if (wasmAac) {
+        // AudioEncoder 非対応環境（iOS 16 / iPhone 8 等）: WASM AAC-LC（64kbps・モノラル）
+        const ta0 = performance.now();
+        const h = wasmAac._ae_create(SAMPLE_RATE, 1, 64000);
+        if (!h) throw new Error(`WASM AAC 初期化失敗（error=${wasmAac._ae_error?.() ?? 'unknown'}）`);
+
+        const parts = [];
+        let totalAdtsBytes = 0;
+        const drain = () => {
+          const len = wasmAac._ae_output_len(h);
+          if (!len) return;
+          const p = wasmAac._ae_output_ptr(h);
+          const slice = wasmAac.HEAPU8.slice(p, p + len);
+          parts.push(slice);
+          totalAdtsBytes += slice.length;
+          wasmAac._ae_output_reset(h);
+        };
+
+        let delay = 1024;
+        let frameLen = 1024;
+        try {
+          delay = wasmAac._ae_delay(h) || 0;
+          frameLen = wasmAac._ae_frame_length(h) || 1024;
+          const CHUNK = 4096;
+          for (let off = 0; off < pcm.length; off += CHUNK) {
+            const n = Math.min(CHUNK, pcm.length - off);
+            const k = wasmAac._ae_input(h, n) >> 2;
+            wasmAac.HEAPF32.set(pcm.subarray(off, off + n), k);
+            const r = wasmAac._ae_encode(h, n);
+            if (r < 0) throw new Error(`WASM AAC エンコード失敗（error=${r}）`);
+            drain();
+          }
+          const rf = wasmAac._ae_flush(h);
+          if (rf < 0) throw new Error(`WASM AAC flush失敗（error=${rf}）`);
+          drain();
+        } finally {
+          wasmAac._ae_destroy(h);
+        }
+
+        const adtsAll = new Uint8Array(totalAdtsBytes);
+        let pos = 0;
+        for (const part of parts) {
+          adtsAll.set(part, pos);
+          pos += part.length;
+        }
+
+        // 先頭のエンコーダ遅延分（priming、FFmpeg AAC-LC では 1024 サンプル＝1 フレーム）を省いて 0ms 同期にする
+        const skipFrames = Math.floor(delay / frameLen);
+        const stats = feedAdtsToMuxer(adtsAll, { muxer, sampleRate: SAMPLE_RATE, frameLen, skipFrames });
+        const audioMs = Math.round(performance.now() - ta0);
+
+        log(`音声エンコード完了（WASM AAC / ${stats.chunks}個 / ${(stats.bytes / 1024).toFixed(1)}KB`
+          + ` / ASC=${stats.ascHex || '-'}${stats.skipped ? ` / 遅延${stats.skipped}コマ補正` : ''} / 音量の最大=${peak.toFixed(3)} / ${audioMs}ms）`);
+        if (stats.chunks === 0) log('注意: AAC のデータが1つも出てこなかったため、音声なしになります');
+        if (peak === 0) log('注意: レンダリングした音声が無音です（サイン波がオフか、ノートがありません）');
+      } else {
+        // Safari（iPadOS など）の AAC は、設定情報（description）が無い・ADTS ヘッダ付き・長さ（duration）が無い、
+        // のどれかで出てくることがあり、そのまま mp4 に入れると音が鳴らない。ここで生の AAC と設定情報に揃えてから入れる
+        const aacStats = { chunks: 0, bytes: 0, adts: false, desc: '', durationMissing: false };
+        const frameUs = Math.round((1024 / SAMPLE_RATE) * 1e6);
+
+        audioEncoder = new AudioEncoder({
+          output: (chunk, meta) => {
+            try {
+              let bytes = new Uint8Array(chunk.byteLength);
+              chunk.copyTo(bytes);
+
+              const adtsHead = isAdtsHeader(bytes);
+              if (aacStats.chunks === 0) {
+                aacStats.adts = adtsHead;
+                const d = meta?.decoderConfig?.description;
+                aacStats.desc = d ? `${d.byteLength}バイト` : 'なし';
+              }
+              let asc = null;
+              if (adtsHead) {
+                asc = ascFromAdts(bytes);
+                bytes = bytes.subarray((bytes[1] & 1) ? 7 : 9);
+              }
+
+              let outMeta;
+              if (meta?.decoderConfig || aacStats.chunks === 0) {
+                const dc = meta?.decoderConfig || {};
+                const fromDesc = (!adtsHead && dc.description && dc.description.byteLength > 0)
+                  ? ascFromDescription(dc.description)
+                  : null;
+                const desc = fromDesc || asc || makeAacAsc(SAMPLE_RATE, 1);
+                if (aacStats.chunks === 0) {
+                  aacStats.asc = Array.from(desc).map(x => x.toString(16).padStart(2, '0')).join('');
+                }
+                outMeta = {
+                  decoderConfig: {
+                    codec: dc.codec || 'mp4a.40.2',
+                    sampleRate: dc.sampleRate || SAMPLE_RATE,
+                    numberOfChannels: dc.numberOfChannels || 1,
+                    description: desc
+                  }
+                };
+              }
+
+              let duration = chunk.duration;
+              if (!duration) {
+                duration = frameUs;
+                aacStats.durationMissing = true;
+              }
+
+              muxer.addAudioChunkRaw(bytes, chunk.type, chunk.timestamp, duration, outMeta);
+              aacStats.chunks++;
+              aacStats.bytes += bytes.length;
+            } catch (e) {
+              audioErr = e;
+            }
+          },
+          error: (e) => { audioErr = e; }
         });
 
-        audioEncoder.encode(data);
-        data.close();
+        audioEncoder.configure(audioConfig);
 
+        const CHUNK = 1024;
+
+        for (let off = 0; off < pcm.length; off += CHUNK) {
+          const n = Math.min(CHUNK, pcm.length - off);
+          const data = new AudioData({
+            format: 'f32-planar',
+            sampleRate: SAMPLE_RATE,
+            numberOfFrames: n,
+            numberOfChannels: 1,
+            timestamp: Math.round((off / SAMPLE_RATE) * 1e6),
+            data: pcm.slice(off, off + n)
+          });
+
+          audioEncoder.encode(data);
+          data.close();
+
+          if (audioErr) throw audioErr;
+        }
+
+        await audioEncoder.flush();
         if (audioErr) throw audioErr;
+
+        log(`音声エンコード完了（${aacStats.chunks}個 / ${(aacStats.bytes / 1024).toFixed(1)}KB / 形式=${aacStats.adts ? 'ADTS→生AAC に変換' : '生AAC'}`
+          + ` / 設定情報=${aacStats.desc}→ASC=${aacStats.asc || '-'}${aacStats.durationMissing ? ' / 長さなし→補完' : ''} / 音量の最大=${peak.toFixed(3)}）`);
+        if (aacStats.chunks === 0) log('注意: AAC のデータが1つも出てこなかったため、音声なしになります');
+        if (peak === 0) log('注意: レンダリングした音声が無音です（サイン波がオフか、ノートがありません）');
       }
-
-      await audioEncoder.flush();
-      if (audioErr) throw audioErr;
-
-      log(`音声エンコード完了（${aacStats.chunks}個 / ${(aacStats.bytes / 1024).toFixed(1)}KB / 形式=${aacStats.adts ? 'ADTS→生AAC に変換' : '生AAC'}`
-        + ` / 設定情報=${aacStats.desc}→ASC=${aacStats.asc || '-'}${aacStats.durationMissing ? ' / 長さなし→補完' : ''} / 音量の最大=${peak.toFixed(3)}）`);
-      if (aacStats.chunks === 0) log('注意: AAC のデータが1つも出てこなかったため、音声なしになります');
-      if (peak === 0) log('注意: レンダリングした音声が無音です（サイン波がオフか、ノートがありません）');
     } catch (e) {
       log(`音声エンコード失敗: ${e?.message || e}${partial ? '（映像のみで確定を試みます）' : ''}`);
       if (!partial) throw e;

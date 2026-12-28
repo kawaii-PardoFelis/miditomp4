@@ -134,10 +134,10 @@
         <label for="encoderMode">エンコード方式</label>
         <select id="encoderMode">
           <option value="auto" selected>自動（おすすめ）</option>
-          <option value="webcodecs">WebCodecs（高速・AudioEncoder非対応時は音声なし）</option>
+          <option value="webcodecs">WebCodecs（高速・高画質）</option>
           <option value="recorder">MediaRecorder（実時間録画）</option>
         </select>
-        <p class="roll-hint">自動は高速モードを優先し、非対応や失敗時は自動で切り替えます。AudioEncoder 非対応の端末（iPhone 8 など）でオプティカルフローを使う場合は WebCodecs が安定します。</p>
+        <p class="roll-hint">自動は高速モードを優先し、AudioEncoder 非対応の端末（iPhone 8 など）でも軽量 WASM で AAC 音声を付けて生成します。</p>
       </div>
       <label class="checkboxLabel"><input type="checkbox" id="showOpenTab"> 「別タブで開く」ボタンを表示</label>
       <p class="roll-hint">生成した動画を新しいタブで開くボタンです。HTML ビューアのアプリなどでは効かないことがあります。</p>
