@@ -10,11 +10,26 @@ export function normalizeWave(wave) {
 // 矩形波・ノコギリ波は倍音が多く実効音量が大きいため、波形ごとに聴きやすい音量へ補正する
 export function waveGainScale(wave) {
   switch (normalizeWave(wave)) {
-    case 'square': return 0.36;
-    case 'sawtooth': return 0.42;
+    case 'square': return 0.34;
+    case 'sawtooth': return 0.38;
     case 'triangle': return 0.95;
     default: return 1.0;
   }
+}
+
+// 矩形波・ノコギリ波の超高域倍音による AAC 圧縮時の音割れ・ジャリつきを抑えるため、やさしいローパスを通す
+export function connectOscToGain(ctx, osc, gain, wave) {
+  const w = normalizeWave(wave);
+  if (w === 'square' || w === 'sawtooth') {
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 3200;
+    filter.Q.value = 0.7;
+    osc.connect(filter);
+    filter.connect(gain);
+    return;
+  }
+  osc.connect(gain);
 }
 
 export function midiToFreq(midi) {
@@ -153,7 +168,7 @@ export async function renderAudioOffline({ groups, noteFrames, fps, audioTimingM
   osc.frequency.value = 440;
   gain.gain.value = 0;
 
-  osc.connect(gain);
+  connectOscToGain(ctx, osc, gain, audioWave);
   gain.connect(ctx.destination);
 
   scheduleAudioTimeline({

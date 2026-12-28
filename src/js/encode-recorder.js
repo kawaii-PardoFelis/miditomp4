@@ -1,6 +1,6 @@
 import { get2DContext, log, progressEl, sleep } from './util.js';
 import { computeFlips, computeReverses, createClipCursor } from './notes.js';
-import { normalizeWave, scheduleAudioTimeline } from './audio.js';
+import { connectOscToGain, normalizeWave, scheduleAudioTimeline } from './audio.js';
 import { createEffectTimeline, describeEffect, drawSourceFrame } from './effects.js';
 import { createFlowInterpolator } from './flow.js';
 import { createMixer, describeInterpSettings } from './mix.js';
@@ -142,7 +142,7 @@ export async function generateWithMediaRecorder({
           osc.frequency.value = 440;
           gain.gain.value = 0;
 
-          osc.connect(gain);
+          connectOscToGain(audioCtx, osc, gain, audioWave);
 
           const dest = audioCtx.createMediaStreamDestination();
           gain.connect(dest);

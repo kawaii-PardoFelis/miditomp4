@@ -1,7 +1,7 @@
 import { state } from './state.js';
 import { $, isIOS, log } from './util.js';
 import { Midi } from './vendor.js';
-import { midiToFreq, normalizeWave, waveGainScale } from './audio.js';
+import { connectOscToGain, midiToFreq, normalizeWave, waveGainScale } from './audio.js';
 import { formatNotesDetail, formatTrackDetail, mergeMidiTrackNotes } from './notes.js';
 import { getChopNames, vidColor } from './range.js';
 import { closeMenu, openPopup, setSwitchStyle } from './modes.js';
@@ -527,7 +527,7 @@ export function playTone(ctx, midi, when, dur, vol = 0.25) {
   g.gain.setValueAtTime(peak, when + Math.max(attack, dur - release));
   g.gain.linearRampToValueAtTime(0, when + dur);
 
-  osc.connect(g);
+  connectOscToGain(ctx, osc, g, wave);
   g.connect(ctx.destination);
   osc.start(when);
   osc.stop(when + dur + 0.02);
@@ -597,7 +597,7 @@ export function rollPlay(fromBeat = 0) {
     g.gain.setValueAtTime(peak, when + Math.max(0.004, dur - 0.015));
     g.gain.linearRampToValueAtTime(0, when + dur);
 
-    osc.connect(g);
+    connectOscToGain(ctx, osc, g, wave);
     g.connect(master);
     osc.start(when);
     osc.stop(when + dur + 0.02);

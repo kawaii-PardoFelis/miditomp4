@@ -124,18 +124,20 @@ export async function pickVideoEncoderConfig(width, height, fps) {
 export async function pickAudioEncoderConfig(sampleRate) {
   if (typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') return null;
 
-  const config = {
-    codec: 'mp4a.40.2',
-    sampleRate,
-    numberOfChannels: 1,
-    bitrate: 128_000
-  };
+  for (const bitrate of [192_000, 128_000]) {
+    const config = {
+      codec: 'mp4a.40.2',
+      sampleRate,
+      numberOfChannels: 1,
+      bitrate
+    };
 
-  try {
-    const r = await AudioEncoder.isConfigSupported(config);
-    if (r.supported) return r.config || config;
-  } catch (_) {
-    // noop
+    try {
+      const r = await AudioEncoder.isConfigSupported(config);
+      if (r.supported) return r.config || config;
+    } catch (_) {
+      // noop
+    }
   }
 
   return null;
@@ -577,9 +579,9 @@ export async function generateWithWebCodecs({
       }
 
       if (wasmAac) {
-        // AudioEncoder 非対応環境（iOS 16 / iPhone 8 等）: WASM AAC-LC（64kbps・モノラル）
+        // AudioEncoder 非対応環境（iOS 16 / iPhone 8 等）: WASM AAC-LC（192kbps・モノラル、矩形波の圧縮歪みを抑える）
         const ta0 = performance.now();
-        const h = wasmAac._ae_create(SAMPLE_RATE, 1, 64000);
+        const h = wasmAac._ae_create(SAMPLE_RATE, 1, 192000);
         if (!h) throw new Error(`WASM AAC 初期化失敗（error=${wasmAac._ae_error?.() ?? 'unknown'}）`);
 
         const parts = [];
@@ -602,7 +604,7 @@ export async function generateWithWebCodecs({
           const CHUNK = 4096;
           for (let off = 0; off < pcm.length; off += CHUNK) {
             const n = Math.min(CHUNK, pcm.length - off);
-            const k = wasmAac._ae_input(h, n) >> 2;
+            const k = wasmAac._ae_input(h, n) >>> 2;
             wasmAac.HEAPF32.set(pcm.subarray(off, off + n), k);
             const r = wasmAac._ae_encode(h, n);
             if (r < 0) throw new Error(`WASM AAC エンコード失敗（error=${r}）`);
