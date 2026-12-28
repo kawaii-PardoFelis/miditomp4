@@ -158,8 +158,16 @@ export async function generateWithWebCodecs({
   freezeSeconds,
   audioEnabled,
   audioTimingMode,
-  lastMultiplier
+  lastMultiplier,
+  allowSilentFallback = false,
+  signal = null
 }) {
+  if (signal?.aborted) {
+    const err = new Error('生成を中止しました');
+    err.name = 'AbortError';
+    throw err;
+  }
+
   if (!hasWebCodecsVideo()) {
     throw new Error('VideoEncoder未対応');
   }
@@ -179,17 +187,20 @@ export async function generateWithWebCodecs({
     audioConfig = await pickAudioEncoderConfig(SAMPLE_RATE);
 
     if (!audioConfig) {
-      // 音声ありを維持するため、従来方式に任せる
-      throw new Error('AudioEncoder(AAC)未対応のため音声付き高速モード不可');
+      if (allowSilentFallback) {
+        log('AudioEncoder(AAC)未対応のため音声なしで WebCodecs 高速モードを実行します');
+      } else {
+        // 音声ありを維持するため、従来方式に任せる
+        throw new Error('AudioEncoder(AAC)未対応のため音声付き高速モード不可');
+      }
     }
   }
 
-  log(`WebCodecs高速モードで生成します（${videoConfig.codec}${audioConfig ? ' + AAC' : ''}）`);
+  log(`WebCodecs高速モードで生成します（${videoConfig.codec}${audioConfig ? ' + AAC' : '（音声なし）'}）`);
 
   const noteTotalFrames = noteFrames.reduce((a, b) => a + b, 0);
   const freezeFrameCount = Math.max(0, Math.round(freezeSeconds * fps));
   const totalFrames = noteTotalFrames + freezeFrameCount;
-  const totalSeconds = totalFrames / fps;
 
   const muxer = new Muxer({
     target: new ArrayBufferTarget(),
@@ -200,122 +211,11 @@ export async function generateWithWebCodecs({
   });
 
   let encodeError = null;
+  let videoChunks = 0;
 
-  // ---- 音声（先にまとめて処理）----
-  if (audioConfig) {
-    progressEl.textContent = 'ステップ3/3: 音声をレンダリング中...';
-
-    const buffer = await renderAudioOffline({
-      groups, noteFrames, fps, audioTimingMode, lastMultiplier,
-      freezeSeconds, totalSeconds, sampleRate: SAMPLE_RATE
-    });
-
-    // Safari（iPadOS など）の AAC は、設定情報（description）が無い・ADTS ヘッダ付き・長さ（duration）が無い、
-    // のどれかで出てくることがあり、そのまま mp4 に入れると音が鳴らない。ここで生の AAC と設定情報に揃えてから入れる
-    const aacStats = { chunks: 0, bytes: 0, adts: false, desc: '', durationMissing: false };
-    const frameUs = Math.round((1024 / SAMPLE_RATE) * 1e6);
-
-    const audioEncoder = new AudioEncoder({
-      output: (chunk, meta) => {
-        try {
-          let bytes = new Uint8Array(chunk.byteLength);
-          chunk.copyTo(bytes);
-
-          const adtsHead = isAdtsHeader(bytes);
-          if (aacStats.chunks === 0) {
-            aacStats.adts = adtsHead;
-            const d = meta?.decoderConfig?.description;
-            aacStats.desc = d ? `${d.byteLength}バイト` : 'なし';
-          }
-          let asc = null;
-          if (adtsHead) {
-            asc = ascFromAdts(bytes);
-            bytes = bytes.subarray((bytes[1] & 1) ? 7 : 9);
-          }
-
-          let outMeta;
-          if (meta?.decoderConfig || aacStats.chunks === 0) {
-            const dc = meta?.decoderConfig || {};
-            const fromDesc = (!adtsHead && dc.description && dc.description.byteLength > 0)
-              ? ascFromDescription(dc.description)
-              : null;
-            const desc = fromDesc || asc || makeAacAsc(SAMPLE_RATE, 1);
-            if (aacStats.chunks === 0) {
-              aacStats.asc = Array.from(desc).map(x => x.toString(16).padStart(2, '0')).join('');
-            }
-            outMeta = {
-              decoderConfig: {
-                codec: dc.codec || 'mp4a.40.2',
-                sampleRate: dc.sampleRate || SAMPLE_RATE,
-                numberOfChannels: dc.numberOfChannels || 1,
-                description: desc
-              }
-            };
-          }
-
-          let duration = chunk.duration;
-          if (!duration) {
-            duration = frameUs;
-            aacStats.durationMissing = true;
-          }
-
-          muxer.addAudioChunkRaw(bytes, chunk.type, chunk.timestamp, duration, outMeta);
-          aacStats.chunks++;
-          aacStats.bytes += bytes.length;
-        } catch (e) {
-          encodeError = e;
-        }
-      },
-      error: (e) => { encodeError = e; }
-    });
-
-    audioEncoder.configure(audioConfig);
-
-    const pcm = buffer.getChannelData(0);
-    let peak = 0;
-    for (let i = 0; i < pcm.length; i++) {
-      const v = Math.abs(pcm[i]);
-      if (v > peak) peak = v;
-    }
-    const CHUNK = 1024;
-
-    for (let off = 0; off < pcm.length; off += CHUNK) {
-      const n = Math.min(CHUNK, pcm.length - off);
-      const data = new AudioData({
-        format: 'f32-planar',
-        sampleRate: SAMPLE_RATE,
-        numberOfFrames: n,
-        numberOfChannels: 1,
-        timestamp: Math.round((off / SAMPLE_RATE) * 1e6),
-        data: pcm.slice(off, off + n)
-      });
-
-      audioEncoder.encode(data);
-      data.close();
-
-      if (encodeError) throw encodeError;
-    }
-
-    await audioEncoder.flush();
-    audioEncoder.close();
-    if (encodeError) throw encodeError;
-
-    log(`音声エンコード完了（${aacStats.chunks}個 / ${(aacStats.bytes / 1024).toFixed(1)}KB / 形式=${aacStats.adts ? 'ADTS→生AAC に変換' : '生AAC'}`
-      + ` / 設定情報=${aacStats.desc}→ASC=${aacStats.asc || '-'}${aacStats.durationMissing ? ' / 長さなし→補完' : ''} / 音量の最大=${peak.toFixed(3)}）`);
-    if (aacStats.chunks === 0) log('注意: AAC のデータが1つも出てこなかったため、音声なしになります');
-    if (peak === 0) log('注意: レンダリングした音声が無音です（サイン波がオフか、ノートがありません）');
-  }
-
-  // ---- 映像 ----
+  // ---- 映像（先に処理する。途中で中止・失敗しても、書けたフレーム分の秒数で音声を付けて MP4 を救出できる）----
   const canvas = makeCanvas(width, height);
   const ctx = get2DContext(canvas, 'エンコード用キャンバス');
-
-  const videoEncoder = new VideoEncoder({
-    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-    error: (e) => { encodeError = e; }
-  });
-
-  videoEncoder.configure(videoConfig);
 
   const flips = computeFlips(noteFrames.length, flipMode, groups);
 
@@ -338,6 +238,12 @@ export async function generateWithWebCodecs({
 
   // オプティカルフロー補間（作れなければ null → クロスフェード）
   const flowInterp = interpolate && interpMode === 'flow' ? await createFlowInterpolator(width, height, flowEngine, mix.flow) : null;
+  if (signal?.aborted) {
+    flowInterp?.dispose();
+    const err = new Error('生成を中止しました');
+    err.name = 'AbortError';
+    throw err;
+  }
   if (flowInterp) log(`フレーム補間: オプティカルフロー（WebGL2・動き推定: ${flowInterp.engine}）`);
   else if (interpolate) log('フレーム補間: クロスフェード');
   if (interpolate || mix.style === 'motionblur') log(describeInterpSettings(mix, flowInterp ? 'flow' : 'blend'));
@@ -347,7 +253,18 @@ export async function generateWithWebCodecs({
     denoise: mix.blur?.denoise || 0
   });
   const fxTimeline = createEffectTimeline({ effect, flips: fxSwitches, fps, noteFrames });
+
+  const videoEncoder = new VideoEncoder({
+    output: (chunk, meta) => {
+      muxer.addVideoChunk(chunk, meta);
+      videoChunks++;
+    },
+    error: (e) => { encodeError = e; }
+  });
+
+  videoEncoder.configure(videoConfig);
   const t0 = performance.now();
+  let lastYield = t0;
 
   // 今の絵のVideoFrame。同じ絵が続く間はこれを包み直すだけにして、キャンバスの読み戻しを省く
   let baseFrame = null;
@@ -448,34 +365,54 @@ export async function generateWithWebCodecs({
 
     // エンコーダの詰まり防止（バックプレッシャー）
     while (videoEncoder.encodeQueueSize > MAX_ENCODE_QUEUE) {
+      if (signal?.aborted) break;
       await waitDequeue();
       if (encodeError) throw encodeError;
     }
 
-    if (outIdx % 30 === 0 || outIdx === totalFrames) {
-      const percent = Math.round((outIdx / totalFrames) * 100);
+    // 重い補間中でも中止ボタンが反応し進捗が更新されるよう、一定時間ごとに UI へ制御を返す
+    const now = performance.now();
+    if (outIdx % 30 === 0 || outIdx === totalFrames || now - lastYield >= 80) {
+      const percent = Math.round((outIdx / Math.max(1, totalFrames)) * 100);
       progressEl.textContent = `高速エンコード中... ${percent}% (${outIdx}/${totalFrames})`;
+      lastYield = now;
       await sleep(0);
     }
   }
 
+  let aborted = false;
+  let videoErr = null;
+
   try {
-    for (let i = 0; i < noteFrames.length; i++) {
+    outer: for (let i = 0; i < noteFrames.length; i++) {
       cursor.startEvent(i);
       fxTimeline.startEvent(i);
 
       const flip = flips[i];
 
       for (let f = 0; f < noteFrames[i]; f++) {
+        if (signal?.aborted) {
+          aborted = true;
+          break outer;
+        }
         const source = cursor.next();
         await emitFrame(source, flip, cursor.blend());
       }
     }
 
     // 終了フリーズ（最後の絵のまま）
-    for (let i = 0; i < freezeFrameCount; i++) {
-      await emitFrame(lastDrawn, lastFlip, lastBlend);
+    if (!aborted) {
+      for (let i = 0; i < freezeFrameCount; i++) {
+        if (signal?.aborted) {
+          aborted = true;
+          break;
+        }
+        await emitFrame(lastDrawn, lastFlip, lastBlend);
+      }
     }
+  } catch (e) {
+    videoErr = e;
+    log(`映像エンコード途中でエラー: ${e?.message || e}`);
   } finally {
     if (baseFrame) {
       baseFrame.close();
@@ -489,20 +426,183 @@ export async function generateWithWebCodecs({
     }
   }
 
-  progressEl.textContent = 'エンコードを確定中...';
+  progressEl.textContent = aborted || videoErr ? '作成済みデータを確定中...' : 'エンコードを確定中...';
 
-  await videoEncoder.flush();
-  videoEncoder.close();
+  try {
+    if (videoEncoder.state === 'configured') {
+      await videoEncoder.flush();
+    }
+  } catch (e) {
+    if (!videoErr) videoErr = e;
+    log(`VideoEncoder.flush失敗: ${e?.message || e}`);
+  } finally {
+    try {
+      if (videoEncoder.state !== 'closed') videoEncoder.close();
+    } catch (_) {
+      // noop
+    }
+  }
 
-  if (encodeError) throw encodeError;
+  if (encodeError && !videoErr) videoErr = encodeError;
 
-  log(`キャンバス読み戻し: ${canvasReads}回 / ${totalFrames}フレーム（待ち行列上限${MAX_ENCODE_QUEUE}、dequeueイベント${hasDequeueEvent ? 'あり' : 'なし'}）`
+  const partial = aborted || !!videoErr;
+
+  // 1チャンクも書けていなければ救出できないので通常のエラー/中止として返す
+  if (videoChunks === 0) {
+    if (aborted) {
+      const err = new Error('生成を中止しました');
+      err.name = 'AbortError';
+      throw err;
+    }
+    throw videoErr || new Error('映像データが生成できませんでした');
+  }
+
+  const encodedFrames = outIdx;
+  const encodedSeconds = encodedFrames / fps;
+
+  log(`キャンバス読み戻し: ${canvasReads}回 / ${encodedFrames}フレーム（待ち行列上限${MAX_ENCODE_QUEUE}、dequeueイベント${hasDequeueEvent ? 'あり' : 'なし'}）`
     + (flowDirectFrames ? ` / 補間画像を直接エンコード${flowDirectFrames}枚` : ''));
+
+  // ---- 音声（映像で実際に書けた秒数分だけレンダリングして入れる）----
+  if (audioConfig) {
+    progressEl.textContent = partial ? '作成済みデータの音声をレンダリング中...' : 'ステップ3/3: 音声をレンダリング中...';
+
+    let audioErr = null;
+    let audioEncoder = null;
+
+    try {
+      const buffer = await renderAudioOffline({
+        groups, noteFrames, fps, audioTimingMode, lastMultiplier,
+        freezeSeconds: partial ? 0 : freezeSeconds,
+        totalSeconds: encodedSeconds,
+        sampleRate: SAMPLE_RATE
+      });
+
+      // Safari（iPadOS など）の AAC は、設定情報（description）が無い・ADTS ヘッダ付き・長さ（duration）が無い、
+      // のどれかで出てくることがあり、そのまま mp4 に入れると音が鳴らない。ここで生の AAC と設定情報に揃えてから入れる
+      const aacStats = { chunks: 0, bytes: 0, adts: false, desc: '', durationMissing: false };
+      const frameUs = Math.round((1024 / SAMPLE_RATE) * 1e6);
+
+      audioEncoder = new AudioEncoder({
+        output: (chunk, meta) => {
+          try {
+            let bytes = new Uint8Array(chunk.byteLength);
+            chunk.copyTo(bytes);
+
+            const adtsHead = isAdtsHeader(bytes);
+            if (aacStats.chunks === 0) {
+              aacStats.adts = adtsHead;
+              const d = meta?.decoderConfig?.description;
+              aacStats.desc = d ? `${d.byteLength}バイト` : 'なし';
+            }
+            let asc = null;
+            if (adtsHead) {
+              asc = ascFromAdts(bytes);
+              bytes = bytes.subarray((bytes[1] & 1) ? 7 : 9);
+            }
+
+            let outMeta;
+            if (meta?.decoderConfig || aacStats.chunks === 0) {
+              const dc = meta?.decoderConfig || {};
+              const fromDesc = (!adtsHead && dc.description && dc.description.byteLength > 0)
+                ? ascFromDescription(dc.description)
+                : null;
+              const desc = fromDesc || asc || makeAacAsc(SAMPLE_RATE, 1);
+              if (aacStats.chunks === 0) {
+                aacStats.asc = Array.from(desc).map(x => x.toString(16).padStart(2, '0')).join('');
+              }
+              outMeta = {
+                decoderConfig: {
+                  codec: dc.codec || 'mp4a.40.2',
+                  sampleRate: dc.sampleRate || SAMPLE_RATE,
+                  numberOfChannels: dc.numberOfChannels || 1,
+                  description: desc
+                }
+              };
+            }
+
+            let duration = chunk.duration;
+            if (!duration) {
+              duration = frameUs;
+              aacStats.durationMissing = true;
+            }
+
+            muxer.addAudioChunkRaw(bytes, chunk.type, chunk.timestamp, duration, outMeta);
+            aacStats.chunks++;
+            aacStats.bytes += bytes.length;
+          } catch (e) {
+            audioErr = e;
+          }
+        },
+        error: (e) => { audioErr = e; }
+      });
+
+      audioEncoder.configure(audioConfig);
+
+      const pcm = buffer.getChannelData(0);
+      // 途中打ち切り時は末尾 10ms をフェードアウトしてクリック音を防ぐ
+      if (partial && pcm.length > 0) {
+        const fade = Math.min(Math.round(SAMPLE_RATE * 0.01), pcm.length);
+        for (let i = 0; i < fade; i++) {
+          pcm[pcm.length - 1 - i] *= i / fade;
+        }
+      }
+
+      let peak = 0;
+      for (let i = 0; i < pcm.length; i++) {
+        const v = Math.abs(pcm[i]);
+        if (v > peak) peak = v;
+      }
+      const CHUNK = 1024;
+
+      for (let off = 0; off < pcm.length; off += CHUNK) {
+        const n = Math.min(CHUNK, pcm.length - off);
+        const data = new AudioData({
+          format: 'f32-planar',
+          sampleRate: SAMPLE_RATE,
+          numberOfFrames: n,
+          numberOfChannels: 1,
+          timestamp: Math.round((off / SAMPLE_RATE) * 1e6),
+          data: pcm.slice(off, off + n)
+        });
+
+        audioEncoder.encode(data);
+        data.close();
+
+        if (audioErr) throw audioErr;
+      }
+
+      await audioEncoder.flush();
+      if (audioErr) throw audioErr;
+
+      log(`音声エンコード完了（${aacStats.chunks}個 / ${(aacStats.bytes / 1024).toFixed(1)}KB / 形式=${aacStats.adts ? 'ADTS→生AAC に変換' : '生AAC'}`
+        + ` / 設定情報=${aacStats.desc}→ASC=${aacStats.asc || '-'}${aacStats.durationMissing ? ' / 長さなし→補完' : ''} / 音量の最大=${peak.toFixed(3)}）`);
+      if (aacStats.chunks === 0) log('注意: AAC のデータが1つも出てこなかったため、音声なしになります');
+      if (peak === 0) log('注意: レンダリングした音声が無音です（サイン波がオフか、ノートがありません）');
+    } catch (e) {
+      log(`音声エンコード失敗: ${e?.message || e}${partial ? '（映像のみで確定を試みます）' : ''}`);
+      if (!partial) throw e;
+    } finally {
+      try {
+        if (audioEncoder && audioEncoder.state !== 'closed') audioEncoder.close();
+      } catch (_) {
+        // noop
+      }
+    }
+  }
 
   muxer.finalize();
 
   const elapsed = (performance.now() - t0) / 1000;
-  log(`映像エンコード完了: ${totalFrames}フレーム / ${totalSeconds.toFixed(1)}s分を${elapsed.toFixed(1)}sで処理（${(totalSeconds / Math.max(0.001, elapsed)).toFixed(1)}倍速）`);
+  log(`映像エンコード${partial ? '途中確定' : '完了'}: ${encodedFrames}/${totalFrames}フレーム / ${encodedSeconds.toFixed(1)}s分を${elapsed.toFixed(1)}sで処理（${(encodedSeconds / Math.max(0.001, elapsed)).toFixed(1)}倍速）`);
 
-  return new Blob([muxer.target.buffer], { type: 'video/mp4' });
+  return {
+    blob: new Blob([muxer.target.buffer], { type: 'video/mp4' }),
+    partial,
+    aborted,
+    reason: aborted ? 'ユーザーによる中止' : (videoErr ? (videoErr.message || String(videoErr)) : ''),
+    encodedFrames,
+    totalFrames,
+    encodedSeconds
+  };
 }

@@ -30,8 +30,15 @@ export async function generateWithMediaRecorder({
   audioEnabled,
   audioTimingMode,
   lastMultiplier,
-  forceSimpleStart
+  forceSimpleStart,
+  signal = null
 }) {
+  if (signal?.aborted) {
+    const err = new Error('生成を中止しました');
+    err.name = 'AbortError';
+    throw err;
+  }
+
   audioTimingMode = audioTimingMode || 'note';
   freezeSeconds = Number(freezeSeconds) || 0;
   forceSimpleStart = Boolean(forceSimpleStart);
@@ -158,6 +165,15 @@ export async function generateWithMediaRecorder({
   // オプティカルフロー補間（作れなければ null → クロスフェード）
   // OpenCV.js の読み込みを待つので、録画を始める前に作る
   const flowInterp = interpolate && interpMode === 'flow' ? await createFlowInterpolator(width, height, flowEngine, mix.flow) : null;
+  if (signal?.aborted) {
+    if (osc) { try { osc.stop(); } catch (_) { /* noop */ } }
+    if (audioCtx) { try { await audioCtx.close(); } catch (_) { /* noop */ } }
+    canvas.remove();
+    flowInterp?.dispose();
+    const err = new Error('生成を中止しました');
+    err.name = 'AbortError';
+    throw err;
+  }
   if (flowInterp) log(`フレーム補間: オプティカルフロー（WebGL2・動き推定: ${flowInterp.engine}）`);
   else if (interpolate) log('フレーム補間: クロスフェード');
   if (interpolate || mix.style === 'motionblur') log(describeInterpSettings(mix, flowInterp ? 'flow' : 'blend'));
@@ -256,6 +272,11 @@ export async function generateWithMediaRecorder({
   let outputFrame = 0;
 
   const startTime = performance.now();
+  let lastYield = startTime;
+  let encodedFrames = 0;
+  let aborted = false;
+  let drawErr = null;
+  const contentTotalFrames = noteTotalFrames + freezeFrameCount;
 
   async function waitNextFrame() {
     const targetTime = startTime + (outputFrame / fps) * 1000;
@@ -267,153 +288,195 @@ export async function generateWithMediaRecorder({
 
     outputFrame++;
 
-    if (outputFrame % 30 === 0 || outputFrame === totalFrames) {
+    const now = performance.now();
+    if (outputFrame % 30 === 0 || outputFrame === totalFrames || now - lastYield >= 80) {
       const percent = totalFrames > 0
         ? Math.round((outputFrame / totalFrames) * 100)
         : 100;
 
       progressEl.textContent = `MediaRecorder録画中... ${percent}% (${outputFrame}/${totalFrames})`;
-
+      lastYield = now;
       await sleep(0);
     }
   }
 
-  // プリロール：最初のフレームを表示して録画立ち上がりの欠けを吸収する
-  if (preRollFrameCount > 0) {
-    log(`録画立ち上がり補正: 最初のフレームを${PRE_ROLL_SECONDS}s表示します`);
-
-    for (let p = 0; p < preRollFrameCount; p++) {
-      await waitNextFrame();
-    }
-  }
-
-  if (audioCtx && osc && gain) {
-    const baseTime = audioCtx.currentTime + 0.003;
-
-    scheduleAudioTimeline({
-      audioCtx,
-      osc,
-      gain,
-      groups,
-      noteFrames,
-      fps,
-      audioTimingMode,
-      lastMultiplier,
-      baseTime,
-      freezeDuration: (freezeFrameCount + TAIL_PADDING_FRAMES) / fps
-    });
-  }
-
-  const fxTimeline = createEffectTimeline({ effect, flips: fxSwitches, fps, noteFrames });
-  let lastSource = null;
-  let lastFlip = false;
-  let lastFx = null;
-  let lastBlend = null;
-
-  function drawFrame(source, flip, fx, blend) {
-    const mixed = mixer.resolve(source, blend);
-    drawSourceFrame(ctx, mixed.image, flip, width, height, fx, mixed.blend);
-  }
-
-  for (let i = 0; i < noteFrames.length; i++) {
-    cursor.startEvent(i);
-    fxTimeline.startEvent(i);
-
-    const flip = flips[i];
-
-    for (let f = 0; f < noteFrames[i]; f++) {
-      const source = cursor.next();
-
-      lastFx = fxTimeline.next(flip);
-      lastBlend = cursor.blend();
-      drawFrame(source, flip, lastFx, lastBlend);
-      lastSource = source;
-      lastFlip = flip;
-
-      await waitNextFrame();
-    }
-  }
-
-  if (audioCtx && gain) {
-    const now = audioCtx.currentTime;
-    gain.gain.cancelScheduledValues(now);
-    gain.gain.setValueAtTime(0, now);
-  }
-
-  // 終了フリーズ中も、動きの続きがあれば描く（高速モードと同じ見た目にする）
-  for (let i = 0; i < freezeFrameCount; i++) {
-    const fx = fxTimeline.next(lastFlip);
-    if (lastSource && (fx || lastFx)) drawFrame(lastSource, lastFlip, fx, lastBlend);
-    lastFx = fx;
-    await waitNextFrame();
-  }
-
-  // 録画末尾の欠け防止用テール
-  for (let i = 0; i < TAIL_PADDING_FRAMES; i++) {
-    await waitNextFrame();
-  }
-
-  progressEl.textContent = '録画データを確定中...';
-  log('録画停止処理中...');
-
   try {
-    if (typeof recorder.requestData === 'function') {
-      recorder.requestData();
+    // プリロール：最初のフレームを表示して録画立ち上がりの欠けを吸収する
+    if (preRollFrameCount > 0) {
+      log(`録画立ち上がり補正: 最初のフレームを${PRE_ROLL_SECONDS}s表示します`);
+
+      for (let p = 0; p < preRollFrameCount; p++) {
+        if (signal?.aborted) {
+          aborted = true;
+          break;
+        }
+        await waitNextFrame();
+      }
     }
-  } catch (_) {
-    // noop
-  }
 
-  try {
-    recorder.stop();
-  } catch (e) {
-    log(`recorder.stop失敗: ${e?.message || e}`);
-  }
+    if (!aborted && audioCtx && osc && gain) {
+      const baseTime = audioCtx.currentTime + 0.003;
 
-  const expectedSeconds = totalFrames / fps;
-  const stopTimeoutMs = Math.max(30000, expectedSeconds * 3000);
-
-  const stopResult = await Promise.race([
-    stopped.then(() => 'stopped'),
-    sleep(stopTimeoutMs).then(() => 'timeout')
-  ]);
-
-  if (stopResult === 'timeout') {
-    if (chunks.length > 0) {
-      log('recorder.onstopが返ってきませんでしたが、取得済みデータで続行します');
-    } else {
-      canvas.remove();
-      flowInterp?.dispose();
-      throw new Error('録画停止に失敗しました');
+      scheduleAudioTimeline({
+        audioCtx,
+        osc,
+        gain,
+        groups,
+        noteFrames,
+        fps,
+        audioTimingMode,
+        lastMultiplier,
+        baseTime,
+        freezeDuration: (freezeFrameCount + TAIL_PADDING_FRAMES) / fps
+      });
     }
-  }
 
-  if (osc) {
+    const fxTimeline = createEffectTimeline({ effect, flips: fxSwitches, fps, noteFrames });
+    let lastSource = null;
+    let lastFlip = false;
+    let lastFx = null;
+    let lastBlend = null;
+
+    function drawFrame(source, flip, fx, blend) {
+      const mixed = mixer.resolve(source, blend);
+      drawSourceFrame(ctx, mixed.image, flip, width, height, fx, mixed.blend);
+    }
+
     try {
-      osc.stop();
+      outer: for (let i = 0; !aborted && i < noteFrames.length; i++) {
+        cursor.startEvent(i);
+        fxTimeline.startEvent(i);
+
+        const flip = flips[i];
+
+        for (let f = 0; f < noteFrames[i]; f++) {
+          if (signal?.aborted) {
+            aborted = true;
+            break outer;
+          }
+          const source = cursor.next();
+
+          lastFx = fxTimeline.next(flip);
+          lastBlend = cursor.blend();
+          drawFrame(source, flip, lastFx, lastBlend);
+          lastSource = source;
+          lastFlip = flip;
+          encodedFrames++;
+
+          await waitNextFrame();
+        }
+      }
+
+      if (audioCtx && gain) {
+        const now = audioCtx.currentTime;
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(0, now);
+      }
+
+      // 終了フリーズ中も、動きの続きがあれば描く（高速モードと同じ見た目にする）
+      for (let i = 0; !aborted && i < freezeFrameCount; i++) {
+        if (signal?.aborted) {
+          aborted = true;
+          break;
+        }
+        const fx = fxTimeline.next(lastFlip);
+        if (lastSource && (fx || lastFx)) drawFrame(lastSource, lastFlip, fx, lastBlend);
+        lastFx = fx;
+        encodedFrames++;
+        await waitNextFrame();
+      }
+
+      // 録画末尾の欠け防止用テール
+      for (let i = 0; !aborted && i < TAIL_PADDING_FRAMES; i++) {
+        if (signal?.aborted) {
+          aborted = true;
+          break;
+        }
+        await waitNextFrame();
+      }
+    } catch (e) {
+      drawErr = e;
+      log(`録画途中でエラー: ${e?.message || e}`);
+    }
+
+    progressEl.textContent = aborted || drawErr ? '作成済み録画データを確定中...' : '録画データを確定中...';
+    log('録画停止処理中...');
+
+    try {
+      if (typeof recorder.requestData === 'function') {
+        recorder.requestData();
+      }
     } catch (_) {
       // noop
     }
-  }
 
-  if (audioCtx) {
     try {
-      await audioCtx.close();
-    } catch (_) {
-      // noop
+      if (recorder.state !== 'inactive') recorder.stop();
+    } catch (e) {
+      log(`recorder.stop失敗: ${e?.message || e}`);
+    }
+
+    const expectedSeconds = totalFrames / fps;
+    const stopTimeoutMs = Math.max(aborted ? 5000 : 30000, expectedSeconds * 3000);
+
+    const stopResult = await Promise.race([
+      stopped.then(() => 'stopped'),
+      sleep(stopTimeoutMs).then(() => 'timeout')
+    ]);
+
+    if (stopResult === 'timeout') {
+      if (chunks.length > 0) {
+        log('recorder.onstopが返ってきませんでしたが、取得済みデータで続行します');
+      } else if (aborted) {
+        const err = new Error('生成を中止しました');
+        err.name = 'AbortError';
+        throw err;
+      } else {
+        throw new Error('録画停止に失敗しました');
+      }
+    }
+
+    if (!chunks.length) {
+      if (aborted) {
+        const err = new Error('生成を中止しました');
+        err.name = 'AbortError';
+        throw err;
+      }
+      throw drawErr || new Error('録画データが取得できませんでした');
+    }
+
+    const partial = aborted || !!drawErr;
+    return {
+      blob: new Blob(chunks, { type: mimeType || 'video/mp4' }),
+      partial,
+      aborted,
+      reason: aborted ? 'ユーザーによる中止' : (drawErr ? (drawErr.message || String(drawErr)) : ''),
+      encodedFrames,
+      totalFrames: contentTotalFrames,
+      encodedSeconds: encodedFrames / fps
+    };
+  } finally {
+    if (osc) {
+      try {
+        osc.stop();
+      } catch (_) {
+        // noop
+      }
+    }
+
+    if (audioCtx) {
+      try {
+        await audioCtx.close();
+      } catch (_) {
+        // noop
+      }
+    }
+
+    canvas.remove();
+    if (mixer.summary()) log(mixer.summary());
+    if (flowInterp) {
+      log(flowInterp.summary());
+      flowInterp.dispose();
     }
   }
-
-  canvas.remove();
-  if (mixer.summary()) log(mixer.summary());
-  if (flowInterp) {
-    log(flowInterp.summary());
-    flowInterp.dispose();
-  }
-
-  if (!chunks.length) {
-    throw new Error('録画データが取得できませんでした');
-  }
-
-  return new Blob(chunks, { type: mimeType || 'video/mp4' });
 }

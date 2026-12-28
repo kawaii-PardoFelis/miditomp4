@@ -10,9 +10,9 @@ import { generateWithMediaRecorder } from './encode-recorder.js';
 import { describeEffect, initEffectUI, readEffectSettings } from './effects.js';
 import { initInterpUI, readInterpSettings } from './mix.js';
 import './tabs.js';
-import './settings.js';
+import { getEncoderMode } from './settings.js';
 import { initPWA } from './pwa.js';
-import { getSpeedEase } from './modes.js';
+import { closeMenu, getSpeedEase } from './modes.js';
 
 export function showError(err) {
   const msg = err?.message || String(err);
@@ -23,8 +23,26 @@ export function showError(err) {
 
 export let currentBlob = null;
 export let currentUrl = null;
+let activeAbort = null;
+
+function setGenerating(on) {
+  document.body.classList.toggle('is-generating', on);
+  const cancelBtn = $('cancelBtn');
+  if (cancelBtn) {
+    cancelBtn.hidden = !on;
+    cancelBtn.disabled = false;
+    cancelBtn.textContent = '中止';
+  }
+  const outBtn = $('outMenuBtn');
+  if (outBtn) outBtn.disabled = on;
+}
 
 export function updateGenerateButton() {
+  if (activeAbort) {
+    $('generateBtn').disabled = true;
+    return;
+  }
+
   let rollCount = 0;
   try {
     rollCount = roll.notes.length; // 初期化前に呼ばれても落ちないように
@@ -479,9 +497,22 @@ $('openBtn').addEventListener('click', () => {
 // ---------------------------------------------------------------
 // Generate
 // ---------------------------------------------------------------
+$('cancelBtn')?.addEventListener('click', () => {
+  if (!activeAbort || activeAbort.signal.aborted) return;
+  $('cancelBtn').disabled = true;
+  $('cancelBtn').textContent = '中止中...';
+  progressEl.textContent = '中止処理中...（作成済みデータがあれば保存します）';
+  log('ユーザーにより生成を中止しました');
+  activeAbort.abort();
+});
+
 $('generateBtn').addEventListener('click', async () => {
+  if (activeAbort) return;
+
   // 抽出したフレーム。生成が終わったら（失敗しても）すぐ解放する
   const clips = [];
+  const controller = new AbortController();
+  const { signal } = controller;
 
   try {
     if (getNoteSource() === 'roll') {
@@ -492,15 +523,40 @@ $('generateBtn').addEventListener('click', async () => {
     }
     if (!state.videoReady) throw new Error('動画を読み込んでください。');
 
+    activeAbort = controller;
+    closeMenu();
+    setGenerating(true);
     $('generateBtn').disabled = true;
     setResultReady(false);
     showDisplay('source');
 
-    log('生成開始');
+    // 生成中に UI を触られても設定が揺れないよう、開始時点で全設定を確定する
+    const encoderMode = getEncoderMode();
+    const resolutionMode = $('outputResolution')?.value || 'auto';
+    const outputFpsSetting = Number($('outputFps')?.value);
+    const lastMultiplier = Number($('lastMultiplier').value || 1.5);
+    const playMode = $('playMode').value;
+    const flipMode = $('flipMode').value;
+    const reverseMode = $('reverseMode')?.value || 'none';
+    const speedEase = getSpeedEase();
+    const frameInterpValue = $('frameInterp')?.value || 'none';
+    const mixSettings = readInterpSettings();
+    const effectSettings = readEffectSettings();
+    const shortVideoMode = $('shortVideoMode')?.value || 'freeze';
+    const audioEnabled = $('audioEnabled')?.checked ?? false;
+    const audioTimingMode = $('audioTimingMode')?.value || 'note';
+    const chopMode = $('chopMode')?.value || 'sequence';
+    const extractFpsRaw = Number($('extractFps')?.value);
+    const extractFps = Number.isFinite(extractFpsRaw) && extractFpsRaw > 0 ? extractFpsRaw : null;
+    const freezeSecondsRaw = $('freezeSeconds')?.value;
+    let freezeSecondsDefault = freezeSecondsRaw === '' ? 1.0 : Number(freezeSecondsRaw);
+    if (!Number.isFinite(freezeSecondsDefault)) {
+      freezeSecondsDefault = 1.0;
+    }
+
+    log(`生成開始（エンコード方式: ${encoderMode}）`);
 
     progressEl.textContent = 'ステップ1/3: 元動画のフレームを抽出中...';
-
-    const resolutionMode = $('outputResolution')?.value || 'auto';
 
     // iOSでは自動を長辺720にしてメモリ負荷を下げる（設定で制限を解除していれば元のまま）
     const effectiveResolutionMode = (iosLimited() && resolutionMode === 'auto') ? '720' : resolutionMode;
@@ -515,17 +571,6 @@ $('generateBtn').addEventListener('click', async () => {
     log(`出力解像度モード: ${effectiveResolutionMode}`);
     log(`出力解像度: ${state.outputTarget.w}x${state.outputTarget.h}`);
 
-    const lastMultiplier = Number($('lastMultiplier').value || 1.5);
-    const playMode = $('playMode').value;
-    const audioTimingMode = $('audioTimingMode')?.value || 'note';
-
-    const freezeSecondsRaw = $('freezeSeconds')?.value;
-    let freezeSecondsDefault = freezeSecondsRaw === '' ? 1.0 : Number(freezeSecondsRaw);
-
-    if (!Number.isFinite(freezeSecondsDefault)) {
-      freezeSecondsDefault = 1.0;
-    }
-
     const activeNotes = getActiveNotes();
     const groups = groupNotes(activeNotes);
 
@@ -535,7 +580,6 @@ $('generateBtn').addEventListener('click', async () => {
     // チョップ（素材の区間）ごとにフレームを抽出する。1つだけなら従来の「使用範囲」と同じ
     const chops = getChops();
     const chopCount = chops.length;
-    const chopMode = $('chopMode')?.value || 'sequence';
     const eventClips = computeEventClips(groups, chopMode, chopCount);
     const maxLoopSeconds = playMode === 'loop' ? computeMaxLoopSeconds(groups, lastMultiplier) : 0;
     const usedChops = new Set(eventClips);
@@ -548,8 +592,6 @@ $('generateBtn').addEventListener('click', async () => {
     let fps = NaN;
 
     // 抽出fps: 'auto' なら従来どおり（30fps換算で上限枚数まで間引く）。数値ならその間隔で拾う
-    const extractFpsRaw = Number($('extractFps')?.value);
-    const extractFps = Number.isFinite(extractFpsRaw) && extractFpsRaw > 0 ? extractFpsRaw : null;
     if (extractFps) log(`抽出fps: ${extractFps}fps（指定）`);
 
     // 自動のときの上限枚数。iOSは従来どおり120枚、それ以外は画像メモリの目安から決める
@@ -562,6 +604,12 @@ $('generateBtn').addEventListener('click', async () => {
     if (!extractFps) log(`抽出fps: 自動（30fps換算、合計${Math.min(autoFrameLimit, iosMemFrames)}枚まで）`);
 
     for (let k = 0; k < chopCount; k++) {
+      if (signal.aborted) {
+        const err = new Error('生成を中止しました');
+        err.name = 'AbortError';
+        throw err;
+      }
+
       const clip = chops[k];
       const label = chopCount > 1 ? `チョップ${k + 1}` : '使用範囲';
 
@@ -618,7 +666,7 @@ $('generateBtn').addEventListener('click', async () => {
 
       if (chopCount > 1) progressEl.textContent = `ステップ1/3: ${label}のフレームを抽出中...`;
 
-      const extracted = await extractFrames(sourceVideo, isIOS, maxRequiredSeconds, clip.start, maxFrames, extractFps);
+      const extracted = await extractFrames(sourceVideo, isIOS, maxRequiredSeconds, clip.start, maxFrames, extractFps, signal);
 
       if (!extracted.frames.length) {
         throw new Error(`${label}の元動画フレームを取得できませんでした`);
@@ -652,8 +700,7 @@ $('generateBtn').addEventListener('click', async () => {
     }
 
     // 出力fps: 30 か 60。素材のタイムラインは30fps換算のままで、カーソルが1出力コマで進む量を合わせる
-    const outputFps = Number($('outputFps')?.value);
-    if (outputFps === 30 || outputFps === 60) fps = outputFps;
+    if (outputFpsSetting === 30 || outputFpsSetting === 60) fps = outputFpsSetting;
     log(`出力fps: ${fps}fps`);
 
     progressEl.textContent = 'ステップ2/3: ノート長をフレーム数に変換中...';
@@ -678,67 +725,112 @@ $('generateBtn').addEventListener('click', async () => {
       height,
       groups,
       noteFrames,
-      flipMode: $('flipMode').value,
-      reverseMode: $('reverseMode')?.value || 'none',
-      speedEase: getSpeedEase(),
-      interpolate: ($('frameInterp')?.value || 'none') !== 'none',
+      flipMode,
+      reverseMode,
+      speedEase,
+      interpolate: frameInterpValue !== 'none',
       // オプティカルフローはiOS以外だけ（iOSでは選べないが、念のためクロスフェード扱い）
-      interpMode: ['flow', 'flowown'].includes($('frameInterp')?.value) && !iosLimited() ? 'flow' : 'blend',
+      interpMode: ['flow', 'flowown'].includes(frameInterpValue) && !iosLimited() ? 'flow' : 'blend',
       // 動きの推定: opencv（OpenCV.js の Farneback。読み込めなければ自前）/ own（自前）
-      flowEngine: $('frameInterp')?.value === 'flowown' ? 'own' : 'opencv',
+      flowEngine: frameInterpValue === 'flowown' ? 'own' : 'opencv',
       // 補間の方式（Frame mix / Motion blur）と各スライダー
-      mix: readInterpSettings(),
-      effect: readEffectSettings(),
+      mix: mixSettings,
+      effect: effectSettings,
       playMode,
-      shortVideoMode: $('shortVideoMode')?.value || 'freeze',
+      shortVideoMode,
       freezeSeconds: freezeSecondsDefault,
-      audioEnabled: $('audioEnabled')?.checked ?? false,
+      audioEnabled,
       audioTimingMode,
-      lastMultiplier
+      lastMultiplier,
+      signal
     };
     log(`イージング（ノート内の速さ）: ${params.speedEase ? params.speedEase.name : '一定'}`);
 
     const MIN_VALID_BYTES = 30000;
-    let blob = null;
+    let result = null;
 
-    // まずWebCodecsで高速生成、ダメなら従来の実時間録画へ
-    if (hasWebCodecsVideo()) {
-      try {
-        const b = await generateWithWebCodecs(params);
-        if (b && b.size > 0) blob = b;
-      } catch (e) {
-        log(`高速モード不可: ${e?.message || e} → 従来の録画方式に切り替えます`);
+    if (encoderMode === 'webcodecs') {
+      if (!hasWebCodecsVideo()) {
+        throw new Error('この環境は WebCodecs に未対応です。設定の「エンコード方式」を自動または MediaRecorder にしてください。');
+      }
+      result = await generateWithWebCodecs({ ...params, allowSilentFallback: true });
+    } else if (encoderMode === 'recorder') {
+      const attemptParams = [
+        params,
+        { ...params, audioEnabled: false, forceSimpleStart: true }
+      ];
+      for (let i = 0; !result && i < attemptParams.length; i++) {
+        try {
+          log(`録画試行 ${i + 1}/${attemptParams.length}`);
+          const r = await generateWithMediaRecorder(attemptParams[i]);
+          if (r?.blob && (r.blob.size >= MIN_VALID_BYTES || r.partial)) {
+            result = r;
+            break;
+          }
+          log(`出力が小さいです（${((r?.blob?.size || 0) / 1024).toFixed(1)}KB）`);
+        } catch (e) {
+          if (e?.name === 'AbortError' || signal.aborted) throw e;
+          log(`録画試行失敗: ${e?.message || e}`);
+        }
       }
     } else {
-      log('WebCodecs未対応のため従来の録画方式を使います');
-    }
-
-    const attemptParams = [
-      params,
-      {
-        ...params,
-        audioEnabled: false,
-        forceSimpleStart: true
-      }
-    ];
-
-    for (let i = 0; !blob && i < attemptParams.length; i++) {
-      try {
-        log(`録画試行 ${i + 1}/${attemptParams.length}`);
-
-        const b = await generateWithMediaRecorder(attemptParams[i]);
-
-        if (b && b.size >= MIN_VALID_BYTES) {
-          blob = b;
-          break;
+      // 自動: まずWebCodecs（音声指定どおり）→ ダメならMediaRecorder → さらにダメならWebCodecs（音声なし）→ MediaRecorder（音声なし）
+      if (hasWebCodecsVideo()) {
+        try {
+          const r = await generateWithWebCodecs({ ...params, allowSilentFallback: false });
+          if (r?.blob && r.blob.size > 0) result = r;
+        } catch (e) {
+          if (e?.name === 'AbortError' || signal.aborted) throw e;
+          log(`高速モード不可: ${e?.message || e} → 従来の録画方式に切り替えます`);
         }
+      } else {
+        log('WebCodecs未対応のため従来の録画方式を使います');
+      }
 
-        log(`出力が小さいです（${((b?.size || 0) / 1024).toFixed(1)}KB）`);
-      } catch (e) {
-        log(`録画試行失敗: ${e?.message || e}`);
+      if (!result) {
+        try {
+          log('録画試行 1/2');
+          const r = await generateWithMediaRecorder(params);
+          if (r?.blob && (r.blob.size >= MIN_VALID_BYTES || r.partial)) {
+            result = r;
+          } else {
+            log(`出力が小さいです（${((r?.blob?.size || 0) / 1024).toFixed(1)}KB）`);
+          }
+        } catch (e) {
+          if (e?.name === 'AbortError' || signal.aborted) throw e;
+          log(`録画試行失敗: ${e?.message || e}`);
+        }
+      }
+
+      // 音声付き録画が失敗したときの2回目（音声なし）: WebCodecs 映像が使えるなら高速モードを優先する
+      if (!result && !signal.aborted && hasWebCodecsVideo()) {
+        try {
+          log('録画試行 2/2（WebCodecs・音声なし）');
+          const r = await generateWithWebCodecs({ ...params, audioEnabled: false, allowSilentFallback: true });
+          if (r?.blob && r.blob.size > 0) result = r;
+        } catch (e) {
+          if (e?.name === 'AbortError' || signal.aborted) throw e;
+          log(`WebCodecs（音声なし）失敗: ${e?.message || e}`);
+        }
+      }
+
+      if (!result && !signal.aborted) {
+        try {
+          log('録画試行 2/2（MediaRecorder・音声なし）');
+          const r = await generateWithMediaRecorder({ ...params, audioEnabled: false, forceSimpleStart: true });
+          if (r?.blob && (r.blob.size >= MIN_VALID_BYTES || r.partial)) {
+            result = r;
+          } else {
+            log(`出力が小さいです（${((r?.blob?.size || 0) / 1024).toFixed(1)}KB）`);
+          }
+        } catch (e) {
+          if (e?.name === 'AbortError' || signal.aborted) throw e;
+          log(`録画試行失敗: ${e?.message || e}`);
+        }
       }
     }
 
+    const blob = result?.blob || null;
     if (!blob) {
       throw new Error('録画データが取得できませんでした');
     }
@@ -786,17 +878,29 @@ $('generateBtn').addEventListener('click', async () => {
       ? 'iOSでは📤 SHAREから「ファイルを保存」または「ビデオを保存」を選んでください（⬇️ DOWNLOADはiOSでは弱いことがあります）。'
       : '';
 
-    progressEl.textContent = '完了';
-    log('生成完了');
-
-    updateGenerateButton();
+    if (result.partial) {
+      const summary = `${result.encodedFrames}/${result.totalFrames}フレーム・${result.encodedSeconds.toFixed(1)}s`;
+      progressEl.textContent = `途中まで保存しました（${summary}）`;
+      log(`途中データを保存しました（${result.reason || '途中終了'} / ${summary}）`);
+    } else {
+      progressEl.textContent = '完了';
+      log('生成完了');
+    }
   } catch (err) {
     clearDemuxCache();
     // 失敗しても前回の出力は残っているので、保存ボタンを戻す
     if (currentBlob && currentUrl) setResultReady(true);
-    showError(err);
+    if (err?.name === 'AbortError' || signal.aborted) {
+      progressEl.textContent = '生成を中止しました';
+      log('生成を中止しました（保存できるデータはありませんでした）');
+    } else {
+      showError(err);
+    }
   } finally {
     for (const clip of clips) releaseFrames(clip.frames);
+    activeAbort = null;
+    setGenerating(false);
+    updateGenerateButton();
   }
 });
 

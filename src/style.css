@@ -1211,6 +1211,40 @@ button:disabled {
   width: auto;
 }
 
+.gen-row .cancel-btn {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 84px;
+  padding: 0 14px;
+  background: #3a1919;
+  border-color: #7c3232;
+  color: #f5d0d0;
+  font-weight: 700;
+}
+
+.gen-row .cancel-btn[hidden] {
+  display: none;
+}
+
+.gen-row .cancel-btn:disabled {
+  opacity: .55;
+}
+
+/* 生成中の誤操作防止（LOG の確認・コピーと下部の中止ボタンだけ操作可） */
+body.is-generating .tabs,
+body.is-generating .side > :not(#logBtn),
+body.is-generating #display,
+body.is-generating #rollBar,
+body.is-generating .tab-panel,
+body.is-generating #resultExtra,
+body.is-generating .install-banner,
+body.is-generating .update-banner {
+  pointer-events: none;
+  opacity: .45;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 /* 出力設定メニュー（生成ボタンの横）。タップで上に設定が飛び出す */
 .out-menu-btn {
   flex: 0 0 auto;
@@ -1894,6 +1928,17 @@ body:not(.tab-midi) .roll-pop {
   stroke: currentColor;
   stroke-width: 2;
   fill: none;
+}
+
+.settings-block {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-block label {
+  display: block;
+  margin-bottom: 6px;
 }
 
 .pwa-settings {

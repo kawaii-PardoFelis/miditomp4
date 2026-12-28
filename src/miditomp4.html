@@ -130,6 +130,15 @@
     </div>
 
     <div class="submenu" id="settingsPanel" data-title="設定" hidden>
+      <div class="settings-block">
+        <label for="encoderMode">エンコード方式</label>
+        <select id="encoderMode">
+          <option value="auto" selected>自動（おすすめ）</option>
+          <option value="webcodecs">WebCodecs（高速・AudioEncoder非対応時は音声なし）</option>
+          <option value="recorder">MediaRecorder（実時間録画）</option>
+        </select>
+        <p class="roll-hint">自動は高速モードを優先し、非対応や失敗時は自動で切り替えます。AudioEncoder 非対応の端末（iPhone 8 など）でオプティカルフローを使う場合は WebCodecs が安定します。</p>
+      </div>
       <label class="checkboxLabel"><input type="checkbox" id="showOpenTab"> 「別タブで開く」ボタンを表示</label>
       <p class="roll-hint">生成した動画を新しいタブで開くボタンです。HTML ビューアのアプリなどでは効かないことがあります。</p>
       <div id="iosUnlockRow" hidden>
@@ -645,6 +654,7 @@
     </div>
     <div class="gen-row">
       <button id="generateBtn" disabled>動画を生成する</button>
+      <button type="button" id="cancelBtn" class="cancel-btn" hidden>中止</button>
       <button type="button" id="outMenuBtn" class="out-menu-btn" aria-expanded="false" aria-controls="outPanel">
         <span>出力設定</span><small id="outMenuValue"></small>
       </button>

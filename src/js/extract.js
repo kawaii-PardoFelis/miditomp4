@@ -5,6 +5,16 @@ import { $, MAX_IOS_FRAMES, ensureWorkCanvas, get2DContext, log, makeCanvas, pro
 // ---------------------------------------------------------------
 // Frame extraction
 // ---------------------------------------------------------------
+function makeAbortError() {
+  const err = new Error('生成を中止しました');
+  err.name = 'AbortError';
+  return err;
+}
+
+function throwIfAborted(signal) {
+  if (signal?.aborted) throw makeAbortError();
+}
+
 export async function resetVideoToStart(video, startTime = 0) {
   video.pause();
   video.muted = true;
@@ -95,7 +105,8 @@ export function waitFramePainted(video) {
   return sleep(30);
 }
 
-export async function extractWithRVFC(video, timeoutMs = 15000, maxDuration = 0, startTime = 0) {
+export async function extractWithRVFC(video, timeoutMs = 15000, maxDuration = 0, startTime = 0, signal = null) {
+  throwIfAborted(signal);
   if (!('requestVideoFrameCallback' in HTMLVideoElement.prototype)) {
     throw new Error('requestVideoFrameCallback未対応');
   }
@@ -143,13 +154,26 @@ export async function extractWithRVFC(video, timeoutMs = 15000, maxDuration = 0,
         resolve();
       };
 
+      const onAbort = () => {
+        cleanup();
+        reject(makeAbortError());
+      };
+
       const cleanup = () => {
         cancelled = true;
         clearTimeout(timer);
         video.removeEventListener('ended', onEnded);
+        signal?.removeEventListener('abort', onAbort);
       };
 
       video.addEventListener('ended', onEnded);
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
 
       const cb = (now, metadata) => {
         if (cancelled) return;
@@ -228,7 +252,8 @@ export async function extractWithRVFC(video, timeoutMs = 15000, maxDuration = 0,
   };
 }
 
-export async function extractBySeeking(video, fps = 30, maxDuration = 0, startTime = 0) {
+export async function extractBySeeking(video, fps = 30, maxDuration = 0, startTime = 0, signal = null) {
+  throwIfAborted(signal);
   const width = video.videoWidth;
   const height = video.videoHeight;
 
@@ -258,6 +283,7 @@ export async function extractBySeeking(video, fps = 30, maxDuration = 0, startTi
   // 途中で失敗したら、それまでに取ったフレームを解放してから投げる
   try {
     for (let i = 0; i < count; i++) {
+      throwIfAborted(signal);
       const t = startTime + Math.max(0, Math.min(duration - 0.001, i / fps));
 
       await new Promise((resolve, reject) => {
@@ -314,7 +340,8 @@ export async function extractBySeeking(video, fps = 30, maxDuration = 0, startTi
 }
 
 // fps: 元のタイムラインの刻み（30fps換算）。targetFps: 実際に拾う間隔（指定がなければ fps と同じ）
-export async function extractBySeekingLimited(video, fps = 30, maxFrames = MAX_IOS_FRAMES, maxDuration = 0, startTime = 0, targetFps = fps) {
+export async function extractBySeekingLimited(video, fps = 30, maxFrames = MAX_IOS_FRAMES, maxDuration = 0, startTime = 0, targetFps = fps, signal = null) {
+  throwIfAborted(signal);
   const width = video.videoWidth;
   const height = video.videoHeight;
 
@@ -346,6 +373,7 @@ export async function extractBySeekingLimited(video, fps = 30, maxFrames = MAX_I
   // 途中で失敗したら、それまでに取ったフレームを解放してから投げる
   try {
     for (let i = 0; i < count; i++) {
+      throwIfAborted(signal);
       const t = startTime + (count <= 1
         ? 0
         : Math.max(0, Math.min(duration - 0.001, (duration * i) / count)));
@@ -555,7 +583,8 @@ async function demuxCached(fileBuffer) {
 }
 
 // targetFps: 拾う間隔。タイムライン（sourceFrameCount）は常に30fps換算で、frameTimeScale で対応付ける（30より大きければ1未満）
-export async function extractWithDecoder(fileBuffer, maxDuration = 0, maxFrames = MAX_IOS_FRAMES, startTime = 0, targetFps = 30) {
+export async function extractWithDecoder(fileBuffer, maxDuration = 0, maxFrames = MAX_IOS_FRAMES, startTime = 0, targetFps = 30, signal = null) {
+  throwIfAborted(signal);
   if (typeof VideoDecoder === 'undefined' || typeof EncodedVideoChunk === 'undefined') {
     throw new Error('VideoDecoder未対応');
   }
@@ -693,6 +722,7 @@ export async function extractWithDecoder(fileBuffer, maxDuration = 0, maxFrames 
     }
 
     for (let i = firstSample; i < samples.length; i++) {
+      throwIfAborted(signal);
       const s = samples[i];
       const cts = s.cts / s.timescale - ctsOffset;
 
@@ -711,6 +741,7 @@ export async function extractWithDecoder(fileBuffer, maxDuration = 0, maxFrames 
 
       // iOSはVideoFrameを溜めすぎるとデコーダが止まるので詰まり防止
       while (decoder.decodeQueueSize > 8 || pending > 3) {
+        throwIfAborted(signal);
         await sleep(1);
         if (decodeError) throw decodeError;
       }
@@ -759,7 +790,8 @@ export async function extractWithDecoder(fileBuffer, maxDuration = 0, maxFrames 
 }
 
 // targetFps: 抽出fpsの指定（null なら自動＝30fps換算で maxFrames まで間引く）
-export async function extractFrames(video, limitIOS = false, maxDuration = 0, startTime = 0, maxFrames = MAX_IOS_FRAMES, targetFps = null) {
+export async function extractFrames(video, limitIOS = false, maxDuration = 0, startTime = 0, maxFrames = MAX_IOS_FRAMES, targetFps = null, signal = null) {
+  throwIfAborted(signal);
   const pickFps = targetFps || 30;
 
   // 抽出用の動画が読めていない（大きさが出ない）のにプレビュー側は読めているときは、プレビュー側から抽出する
@@ -786,9 +818,11 @@ export async function extractFrames(video, limitIOS = false, maxDuration = 0, st
     // 時間の対応は frameTimeScale が持つので、枚数が減っても映像のタイミングは変わらない（動きが粗くなるだけ）
     let tryFrames = maxFrames;
     for (let attempt = 0; ; attempt++) {
+      throwIfAborted(signal);
       try {
-        return await extractWithDecoder(state.sourceFileBuffer, maxDuration, tryFrames, startTime, pickFps);
+        return await extractWithDecoder(state.sourceFileBuffer, maxDuration, tryFrames, startTime, pickFps, signal);
       } catch (e) {
+        if (e?.name === 'AbortError' || signal?.aborted) throw e;
         const msg = String(e?.message || e);
         const memoryLike = /ImageBitmap|can't be rendered|memory|allocate|Out of/i.test(msg);
         if (memoryLike && attempt < 2 && tryFrames > 8) {
@@ -807,8 +841,9 @@ export async function extractFrames(video, limitIOS = false, maxDuration = 0, st
   // ループトリミング中・抽出fps指定時は、必要な区間を決まった間隔でシーク抽出する
   if (maxDuration > 0 || targetFps) {
     try {
-      return await extractBySeekingLimited(video, 30, maxFrames, maxDuration, startTime, pickFps);
+      return await extractBySeekingLimited(video, 30, maxFrames, maxDuration, startTime, pickFps, signal);
     } catch (e) {
+      if (e?.name === 'AbortError' || signal?.aborted) throw e;
       log(`トリミング間引き抽出失敗: ${e.message}`);
     }
   }
@@ -816,14 +851,15 @@ export async function extractFrames(video, limitIOS = false, maxDuration = 0, st
   if (limitIOS && estimatedFrames > maxFrames) {
     try {
       log(`iOS長時間動画対策: シーク間引き抽出を使用します（目標${maxFrames}フレーム）`);
-      return await extractBySeekingLimited(video, 30, maxFrames, maxDuration, startTime, pickFps);
+      return await extractBySeekingLimited(video, 30, maxFrames, maxDuration, startTime, pickFps, signal);
     } catch (e) {
+      if (e?.name === 'AbortError' || signal?.aborted) throw e;
       log(`間引き抽出失敗: ${e.message}`);
     }
   }
 
   try {
-    const r = await extractWithRVFC(video, 15000, maxDuration, startTime);
+    const r = await extractWithRVFC(video, 15000, maxDuration, startTime, signal);
 
     if (r.frames.length >= 2) {
       return {
@@ -835,9 +871,10 @@ export async function extractFrames(video, limitIOS = false, maxDuration = 0, st
 
     throw new Error('rVFCのフレーム数が不足');
   } catch (e) {
+    if (e?.name === 'AbortError' || signal?.aborted) throw e;
     log(`rVFC抽出失敗: ${e.message}`);
 
-    const r = await extractBySeeking(video, 30, maxDuration, startTime);
+    const r = await extractBySeeking(video, 30, maxDuration, startTime, signal);
 
     return {
       ...r,

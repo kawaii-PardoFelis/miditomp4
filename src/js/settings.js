@@ -7,8 +7,10 @@ export const APP_NAME = 'miditomp4';
 export const APP_VERSION = '0.0.0';
 
 const SETTINGS_KEY = 'miditomp4.settings.v1';
+const VALID_ENCODER_MODES = ['auto', 'webcodecs', 'recorder'];
 // iosUnlock: iOS の制限を外す（util.js も起動時に同じキーを読む）
-const DEFAULTS = { showOpenTab: false, iosUnlock: false };
+// encoderMode: 'auto'（自動） / 'webcodecs'（高速・AudioEncoder非対応時は音声なし） / 'recorder'（MediaRecorder）
+const DEFAULTS = { showOpenTab: false, iosUnlock: false, encoderMode: 'auto' };
 
 function load() {
   try {
@@ -28,7 +30,14 @@ function save() {
   }
 }
 
+export function getEncoderMode() {
+  return VALID_ENCODER_MODES.includes(settings.encoderMode) ? settings.encoderMode : 'auto';
+}
+
 function apply() {
+  // エンコード方式
+  const encEl = $('encoderMode');
+  if (encEl) encEl.value = getEncoderMode();
   // 「別タブで開く」ボタン（既定: 隠す）
   $('openBtn').hidden = !settings.showOpenTab;
   $('showOpenTab').checked = settings.showOpenTab;
@@ -49,6 +58,14 @@ export function getAppBuild() {
 const build = getAppBuild();
 $('appVersion').textContent = `${APP_NAME}\nv${APP_VERSION}`;
 $('settingsVersion').textContent = `${APP_NAME} v${APP_VERSION}（ビルド: ${build}）`;
+
+$('encoderMode')?.addEventListener('change', (e) => {
+  const v = e.target.value;
+  settings.encoderMode = VALID_ENCODER_MODES.includes(v) ? v : 'auto';
+  save();
+  apply();
+  log(`エンコード方式を変更: ${settings.encoderMode}`);
+});
 
 $('showOpenTab').addEventListener('change', (e) => {
   settings.showOpenTab = e.target.checked;
