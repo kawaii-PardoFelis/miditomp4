@@ -165,11 +165,14 @@ export async function generateWithMediaRecorder({
   // オプティカルフロー補間（作れなければ null → クロスフェード）
   // OpenCV.js の読み込みを待つので、録画を始める前に作る
   const flowInterp = interpolate && interpMode === 'flow' ? await createFlowInterpolator(width, height, flowEngine, mix.flow) : null;
-  if (signal?.aborted) {
+  async function cleanupEarly() {
     if (osc) { try { osc.stop(); } catch (_) { /* noop */ } }
     if (audioCtx) { try { await audioCtx.close(); } catch (_) { /* noop */ } }
     canvas.remove();
     flowInterp?.dispose();
+  }
+  if (signal?.aborted) {
+    await cleanupEarly();
     const err = new Error('生成を中止しました');
     err.name = 'AbortError';
     throw err;
@@ -177,6 +180,71 @@ export async function generateWithMediaRecorder({
   if (flowInterp) log(`フレーム補間: オプティカルフロー（WebGL2・動き推定: ${flowInterp.engine}）`);
   else if (interpolate) log('フレーム補間: クロスフェード');
   if (interpolate || mix.style === 'motionblur') log(describeInterpSettings(mix, flowInterp ? 'flow' : 'blend'));
+
+  // MediaRecorder は実時間録画なので、録画開始前に必要な全ペアの動き推定を済ませておく
+  // （録画中に重い推定が走ると映像が引き伸ばされてコマ落ち・音ズレするため）
+  if (flowInterp) {
+    const scanCursor = createClipCursor({ clips, eventClips, playMode, shortVideoMode, noteFrames, reverses, interpolate, speedEase, mix, fps });
+    const seen = new Map();
+    const pairs = [];
+    const markSeen = (x, y) => {
+      let set = seen.get(x);
+      if (!set) {
+        set = new Set();
+        seen.set(x, set);
+      }
+      set.add(y);
+    };
+    const addPair = (a, b) => {
+      if (!a || !b || a === b) return;
+      if (seen.get(a)?.has(b)) return;
+      // precompute(a, b) は往路・復路の両方を推定するため、逆向きも登録済みにする
+      markSeen(a, b);
+      markSeen(b, a);
+      pairs.push([a, b]);
+    };
+
+    for (let i = 0; i < noteFrames.length; i++) {
+      scanCursor.startEvent(i);
+      for (let f = 0; f < noteFrames[i]; f++) {
+        const src = scanCursor.next();
+        const b = scanCursor.blend();
+        if (b?.samples) {
+          for (const s of b.samples) {
+            if (s.b) addPair(s.a, s.b);
+          }
+        } else if (b?.image) {
+          addPair(src, b.image);
+        }
+      }
+    }
+
+    if (pairs.length > 0) {
+      log(`録画前にオプティカルフローを事前推定します（${pairs.length}ペア）`);
+      const preT0 = performance.now();
+      let preYield = preT0;
+
+      for (let p = 0; p < pairs.length; p++) {
+        if (signal?.aborted) {
+          await cleanupEarly();
+          const err = new Error('生成を中止しました');
+          err.name = 'AbortError';
+          throw err;
+        }
+        flowInterp.precompute(pairs[p][0], pairs[p][1]);
+        const now = performance.now();
+        if (p + 1 === pairs.length || now - preYield >= 80) {
+          const pct = Math.round(((p + 1) / pairs.length) * 100);
+          progressEl.textContent = `ステップ3/3: 動きを事前推定中... ${pct}% (${p + 1}/${pairs.length})`;
+          preYield = now;
+          await sleep(0);
+        }
+      }
+
+      log(`事前推定完了: ${pairs.length}ペア（${Math.round(performance.now() - preT0)}ms） → 録画を開始します`);
+    }
+  }
+
   const mixer = createMixer(width, height, {
     mode: flowInterp ? 'flow' : interpolate ? 'blend' : 'none',
     flowInterp,
@@ -226,8 +294,7 @@ export async function generateWithMediaRecorder({
       });
     }
   } catch (e) {
-    canvas.remove();
-    flowInterp?.dispose();
+    await cleanupEarly();
     throw new Error(`MediaRecorderを開始できませんでした: ${e.message}`);
   }
 
@@ -264,8 +331,7 @@ export async function generateWithMediaRecorder({
   const totalFrames = preRollFrameCount + noteTotalFrames + freezeFrameCount + TAIL_PADDING_FRAMES;
 
   if (!Number.isFinite(totalFrames) || totalFrames <= 0) {
-    canvas.remove();
-    flowInterp?.dispose();
+    await cleanupEarly();
     throw new Error('総フレーム数の計算に失敗しました');
   }
 

@@ -667,6 +667,13 @@ export async function createFlowInterpolator(width, height, engine = 'opencv', o
       stats,
       engine: engineName,
 
+      // a と b の動き（行き・帰り）を事前に推定してキャッシュに載せる（MediaRecorder 録画前のウォームアップ用）
+      precompute(a, b) {
+        if (!a || !b || a === b) return;
+        flowOf(a, b);
+        flowOf(b, a);
+      },
+
       // a と b の間、割合 t（0=a、1=b）の絵を作って canvas を返す
       interpolate(a, b, t) {
         const fwd = flowOf(a, b);
