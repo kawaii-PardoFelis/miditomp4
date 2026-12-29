@@ -527,6 +527,7 @@
           <select id="frameInterp">
             <option value="none" selected>なし</option>
             <option value="blend">クロスフェード（なめらか）</option>
+            <option value="rife" id="frameInterpRife">AI補間・RIFE（高品質・WebGPU推奨）</option>
             <option value="flow" id="frameInterpFlow">オプティカルフロー・OpenCV（Androidのみ・重い）</option>
             <option value="flowown" id="frameInterpFlowOwn">オプティカルフロー・自前推定（Androidのみ・とても重い）</option>
           </select>
@@ -560,10 +561,18 @@
           </select>
         </div>
 
+        <div id="rifeModelRow">
+          <label>AIモデル（RIFE）</label>
+          <select id="rifeModel">
+            <option value="v4.25-lite" selected>RIFE v4.25 lite（高品質・約22MB）</option>
+            <option value="v4.17-lite">RIFE v4.17 lite（軽量・約10MB）</option>
+          </select>
+        </div>
+
         <div id="hdSlowRow">
           <label>HD slow</label>
           <select id="hdSlow">
-            <option value="off" selected>Off（640pxで動きを推定）</option>
+            <option value="off" selected>Off（最大640pxで推定・補間）</option>
             <option value="on">On（出力の解像度で推定・とても重い）</option>
           </select>
         </div>

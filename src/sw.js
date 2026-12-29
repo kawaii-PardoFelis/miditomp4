@@ -35,6 +35,7 @@ const PRECACHE_FILES = [
   './js/pianoroll.js',
   './js/pwa.js',
   './js/range.js',
+  './js/rife.js',
   './js/scrub.js',
   './js/settings.js',
   './js/state.js',

@@ -4,6 +4,7 @@ import { computeFlips, computeReverses, createClipCursor } from './notes.js';
 import { renderAudioOffline } from './audio.js';
 import { createEffectTimeline, describeEffect, drawSourceFrame } from './effects.js';
 import { createFlowInterpolator } from './flow.js';
+import { createRifeInterpolator } from './rife.js';
 import { createMixer, describeInterpSettings } from './mix.js';
 
 // ---------------------------------------------------------------
@@ -321,19 +322,29 @@ export async function generateWithWebCodecs({
   let lastFx = null;
   let lastBlend = null;
 
-  // オプティカルフロー補間（作れなければ null → クロスフェード）
-  const flowInterp = interpolate && interpMode === 'flow' ? await createFlowInterpolator(width, height, flowEngine, mix.flow) : null;
+  // AI補間（RIFE）またはオプティカルフロー補間（作れなければ null → クロスフェード）
+  let flowInterp = null;
+  if (interpolate && interpMode === 'rife') {
+    flowInterp = await createRifeInterpolator(width, height, mix.rife, {
+      onProgress: (text) => { progressEl.textContent = `ステップ3/3: ${text}`; },
+      signal
+    });
+  } else if (interpolate && interpMode === 'flow') {
+    flowInterp = await createFlowInterpolator(width, height, flowEngine, mix.flow);
+  }
   if (signal?.aborted) {
     flowInterp?.dispose();
     const err = new Error('生成を中止しました');
     err.name = 'AbortError';
     throw err;
   }
-  if (flowInterp) log(`フレーム補間: オプティカルフロー（WebGL2・動き推定: ${flowInterp.engine}）`);
+  const activeInterpMode = flowInterp ? (flowInterp.kind || 'flow') : interpolate ? 'blend' : 'none';
+  if (flowInterp?.kind === 'rife') log(`フレーム補間: AI補間（${flowInterp.engine}）`);
+  else if (flowInterp) log(`フレーム補間: オプティカルフロー（WebGL2・動き推定: ${flowInterp.engine}）`);
   else if (interpolate) log('フレーム補間: クロスフェード');
-  if (interpolate || mix.style === 'motionblur') log(describeInterpSettings(mix, flowInterp ? 'flow' : 'blend'));
+  if (interpolate || mix.style === 'motionblur') log(describeInterpSettings(mix, activeInterpMode));
   const mixer = createMixer(width, height, {
-    mode: flowInterp ? 'flow' : interpolate ? 'blend' : 'none',
+    mode: activeInterpMode,
     flowInterp,
     denoise: mix.blur?.denoise || 0
   });
@@ -401,7 +412,7 @@ export async function generateWithWebCodecs({
     // 同じ絵が続くときは描き直さない（動きの途中と、動きが終わった直後は描き直す）
     // 補間で重ねているときも描き直す（重ねる割合がフレームごとに変わる）
     if (source && (source !== lastDrawn || flip !== lastFlip || fx || lastFx || blend || lastBlend)) {
-      const mixed = mixer.resolve(source, blend);
+      const mixed = await mixer.resolve(source, blend);
 
       if (mixed.composed && flowDirect && !flip && !fx) {
         frameCanvas = mixed.image;

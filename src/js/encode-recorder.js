@@ -3,6 +3,7 @@ import { computeFlips, computeReverses, createClipCursor } from './notes.js';
 import { connectOscToGain, normalizeWave, scheduleAudioTimeline } from './audio.js';
 import { createEffectTimeline, describeEffect, drawSourceFrame } from './effects.js';
 import { createFlowInterpolator } from './flow.js';
+import { createRifeInterpolator } from './rife.js';
 import { createMixer, describeInterpSettings } from './mix.js';
 
 // ---------------------------------------------------------------
@@ -163,14 +164,27 @@ export async function generateWithMediaRecorder({
     }
   }
 
-  // オプティカルフロー補間（作れなければ null → クロスフェード）
-  // OpenCV.js の読み込みを待つので、録画を始める前に作る
-  const flowInterp = interpolate && interpMode === 'flow' ? await createFlowInterpolator(width, height, flowEngine, mix.flow) : null;
+  // AI補間（RIFE）またはオプティカルフロー補間（作れなければ null → クロスフェード）
+  // モデル / OpenCV.js の読み込みを待つので、録画を始める前に作る
+  let flowInterp = null;
   async function cleanupEarly() {
     if (osc) { try { osc.stop(); } catch (_) { /* noop */ } }
     if (audioCtx) { try { await audioCtx.close(); } catch (_) { /* noop */ } }
     canvas.remove();
     flowInterp?.dispose();
+  }
+  try {
+    if (interpolate && interpMode === 'rife') {
+      flowInterp = await createRifeInterpolator(width, height, mix.rife, {
+        onProgress: (text) => { progressEl.textContent = `ステップ3/3: ${text}`; },
+        signal
+      });
+    } else if (interpolate && interpMode === 'flow') {
+      flowInterp = await createFlowInterpolator(width, height, flowEngine, mix.flow);
+    }
+  } catch (e) {
+    await cleanupEarly();
+    throw e;
   }
   if (signal?.aborted) {
     await cleanupEarly();
@@ -178,13 +192,76 @@ export async function generateWithMediaRecorder({
     err.name = 'AbortError';
     throw err;
   }
-  if (flowInterp) log(`フレーム補間: オプティカルフロー（WebGL2・動き推定: ${flowInterp.engine}）`);
+  const activeInterpMode = flowInterp ? (flowInterp.kind || 'flow') : interpolate ? 'blend' : 'none';
+  if (flowInterp?.kind === 'rife') log(`フレーム補間: AI補間（${flowInterp.engine}）`);
+  else if (flowInterp) log(`フレーム補間: オプティカルフロー（WebGL2・動き推定: ${flowInterp.engine}）`);
   else if (interpolate) log('フレーム補間: クロスフェード');
-  if (interpolate || mix.style === 'motionblur') log(describeInterpSettings(mix, flowInterp ? 'flow' : 'blend'));
+  if (interpolate || mix.style === 'motionblur') log(describeInterpSettings(mix, activeInterpMode));
 
-  // MediaRecorder は実時間録画なので、録画開始前に必要な全ペアの動き推定を済ませておく
-  // （録画中に重い推定が走ると映像が引き伸ばされてコマ落ち・音ズレするため）
-  if (flowInterp) {
+  // MediaRecorder は実時間録画なので、録画開始前に必要な全補間フレーム／動き推定を済ませておく
+  // （録画中に重い処理が走ると映像が引き伸ばされてコマ落ち・音ズレするため）
+  if (flowInterp?.precomputeFrame) {
+    const scanCursor = createClipCursor({ clips, eventClips, playMode, shortVideoMode, noteFrames, reverses, interpolate, speedEase, mix, fps });
+    const seen = new Map();
+    const tasks = [];
+    const addTask = (a, b, t) => {
+      if (!a || !b || a === b) return;
+      const tk = Math.round(Math.max(0, Math.min(1, t)) * 1000);
+      let byB = seen.get(a);
+      if (!byB) {
+        byB = new Map();
+        seen.set(a, byB);
+      }
+      let set = byB.get(b);
+      if (!set) {
+        set = new Set();
+        byB.set(b, set);
+      }
+      if (set.has(tk)) return;
+      set.add(tk);
+      tasks.push([a, b, t]);
+    };
+
+    for (let i = 0; i < noteFrames.length; i++) {
+      scanCursor.startEvent(i);
+      for (let f = 0; f < noteFrames[i]; f++) {
+        const src = scanCursor.next();
+        const b = scanCursor.blend();
+        if (b?.samples) {
+          for (const s of b.samples) {
+            if (s.b) addTask(s.a, s.b, s.t);
+          }
+        } else if (b?.image) {
+          addTask(src, b.image, b.alpha);
+        }
+      }
+    }
+
+    if (tasks.length > 0) {
+      log(`録画前に RIFE AI補間フレームを事前生成します（${tasks.length}枚）`);
+      const preT0 = performance.now();
+      let preYield = preT0;
+
+      for (let k = 0; k < tasks.length; k++) {
+        if (signal?.aborted) {
+          await cleanupEarly();
+          const err = new Error('生成を中止しました');
+          err.name = 'AbortError';
+          throw err;
+        }
+        await flowInterp.precomputeFrame(tasks[k][0], tasks[k][1], tasks[k][2]);
+        const now = performance.now();
+        if (k + 1 === tasks.length || now - preYield >= 80) {
+          const pct = Math.round(((k + 1) / tasks.length) * 100);
+          progressEl.textContent = `ステップ3/3: AI補間を事前生成中... ${pct}% (${k + 1}/${tasks.length})`;
+          preYield = now;
+          await sleep(0);
+        }
+      }
+
+      log(`事前生成完了: ${tasks.length}枚（${Math.round(performance.now() - preT0)}ms） → 録画を開始します`);
+    }
+  } else if (flowInterp) {
     const scanCursor = createClipCursor({ clips, eventClips, playMode, shortVideoMode, noteFrames, reverses, interpolate, speedEase, mix, fps });
     const seen = new Map();
     const pairs = [];
@@ -247,7 +324,7 @@ export async function generateWithMediaRecorder({
   }
 
   const mixer = createMixer(width, height, {
-    mode: flowInterp ? 'flow' : interpolate ? 'blend' : 'none',
+    mode: activeInterpMode,
     flowInterp,
     denoise: mix.blur?.denoise || 0
   });
@@ -405,8 +482,8 @@ export async function generateWithMediaRecorder({
     let lastFx = null;
     let lastBlend = null;
 
-    function drawFrame(source, flip, fx, blend) {
-      const mixed = mixer.resolve(source, blend);
+    async function drawFrame(source, flip, fx, blend) {
+      const mixed = await mixer.resolve(source, blend);
       drawSourceFrame(ctx, mixed.image, flip, width, height, fx, mixed.blend);
     }
 
@@ -426,7 +503,7 @@ export async function generateWithMediaRecorder({
 
           lastFx = fxTimeline.next(flip);
           lastBlend = cursor.blend();
-          drawFrame(source, flip, lastFx, lastBlend);
+          await drawFrame(source, flip, lastFx, lastBlend);
           lastSource = source;
           lastFlip = flip;
           encodedFrames++;
@@ -448,7 +525,7 @@ export async function generateWithMediaRecorder({
           break;
         }
         const fx = fxTimeline.next(lastFlip);
-        if (lastSource && (fx || lastFx)) drawFrame(lastSource, lastFlip, fx, lastBlend);
+        if (lastSource && (fx || lastFx)) await drawFrame(lastSource, lastFlip, fx, lastBlend);
         lastFx = fx;
         encodedFrames++;
         await waitNextFrame();

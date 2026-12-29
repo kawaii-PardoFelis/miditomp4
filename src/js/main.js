@@ -730,8 +730,12 @@ $('generateBtn').addEventListener('click', async () => {
       reverseMode,
       speedEase,
       interpolate: frameInterpValue !== 'none',
-      // オプティカルフローはiOS以外だけ（iOSでは選べないが、念のためクロスフェード扱い）
-      interpMode: ['flow', 'flowown'].includes(frameInterpValue) && !iosLimited() ? 'flow' : 'blend',
+      // RIFE / オプティカルフローは iOS 制限中はクロスフェード扱い
+      interpMode: !iosLimited() && frameInterpValue === 'rife'
+        ? 'rife'
+        : ['flow', 'flowown'].includes(frameInterpValue) && !iosLimited()
+          ? 'flow'
+          : 'blend',
       // 動きの推定: opencv（OpenCV.js の Farneback。読み込めなければ自前）/ own（自前）
       flowEngine: frameInterpValue === 'flowown' ? 'own' : 'opencv',
       // 補間の方式（Frame mix / Motion blur）と各スライダー
@@ -908,9 +912,9 @@ $('generateBtn').addEventListener('click', async () => {
 
 initEffectUI();
 
-// オプティカルフロー補間はiOS以外だけ選べる（iOSはメモリとGPU負荷が重いため）。
+// AI補間（RIFE）とオプティカルフロー補間は iOS 以外だけ選べる（iOS はメモリと GPU 負荷が重いため）。
 // 設定の「iOS で隠している項目を表示（試験的）」がオンなら iOS でも出す
-const flowOptions = ['frameInterpFlow', 'frameInterpFlowOwn'].map(id => $(id)).filter(Boolean);
+const flowOptions = ['frameInterpRife', 'frameInterpFlow', 'frameInterpFlowOwn'].map(id => $(id)).filter(Boolean);
 
 function applyIosLimitToInterp() {
   const sel = $('frameInterp');

@@ -127,7 +127,7 @@ export function getSpeedEase() {
 // 補間の種類・方式の表示名
 function interpName() {
   const kind = $('frameInterp')?.value;
-  const KIND = { none: 'なし', blend: 'なめらか', flow: 'OpenCV', flowown: '自前推定' };
+  const KIND = { none: 'なし', blend: 'なめらか', rife: 'RIFE AI', flow: 'OpenCV', flowown: '自前推定' };
   const style = $('interpStyle')?.value === 'motionblur' ? 'Motion blur' : 'Frame mix';
   return `${style} / ${KIND[kind || 'none'] || kind}`;
 }

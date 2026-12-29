@@ -25,6 +25,10 @@ export function readInterpSettings() {
       smooth: pct('mixSmooth', 30),
       hd: $('hdSlow')?.value === 'on' && !iosLimited()
     },
+    rife: {
+      model: $('rifeModel')?.value || 'v4.25-lite',
+      hd: $('hdSlow')?.value === 'on' && !iosLimited()
+    },
     blur: {
       length: pct('blurLength', 100),
       dispersion: pct('blurDispersion', 100),
@@ -44,9 +48,13 @@ export function describeInterpSettings(s, interpMode) {
       + `・Remove duplicate ${dup}${s.removeDup ? `（許容${s.dupTolerance.toFixed(1)}）` : ''}）`;
   }
   const f = s.flow;
-  return `補間の方式: Frame mix（Remove duplicate ${dup}`
-    + (interpMode === 'flow' ? `・Motion sensitivity ${Math.round(f.sensitivity * 100)}・Smooth ${Math.round(f.smooth * 100)}${f.hd ? '・HD slow' : ''}` : '')
-    + '）';
+  const r = s.rife || {};
+  const extra = interpMode === 'flow'
+    ? `・Motion sensitivity ${Math.round(f.sensitivity * 100)}・Smooth ${Math.round(f.smooth * 100)}${f.hd ? '・HD slow' : ''}`
+    : interpMode === 'rife'
+      ? `・RIFE ${r.model || 'v4.25-lite'}${r.hd ? '・HD slow' : ''}`
+      : '';
+  return `補間の方式: Frame mix（Remove duplicate ${dup}${extra}）`;
 }
 
 // 描く元の絵を決める。戻り値 { image, blend }（blend は drawSourceFrame にそのまま渡す）
@@ -71,7 +79,7 @@ export function createMixer(width, height, { mode = 'none', flowInterp = null, d
   }
 
   // 重みを付けた平均: k 番目までの合計の重み cum に対して、w/cum の不透明度で重ねる
-  function composite(samples) {
+  async function composite(samples) {
     ensureCanvas();
     actx.save();
     actx.globalCompositeOperation = 'source-over';
@@ -89,7 +97,7 @@ export function createMixer(width, height, { mode = 'none', flowInterp = null, d
 
     for (const s of samples) {
       if (!s.b) put(s.a, s.w);
-      else if (mode === 'flow' && flowInterp) put(flowInterp.interpolate(s.a, s.b, s.t), s.w); // 次の呼び出しで上書きされるので、すぐ描く
+      else if ((mode === 'flow' || mode === 'rife') && flowInterp) put(await flowInterp.interpolate(s.a, s.b, s.t), s.w); // 次の呼び出しで上書きされるので、すぐ描く
       else if (mode === 'blend') {
         put(s.a, s.w * (1 - s.t));
         put(s.b, s.w * s.t);
@@ -102,14 +110,14 @@ export function createMixer(width, height, { mode = 'none', flowInterp = null, d
   }
 
   return {
-    resolve(source, blend) {
+    async resolve(source, blend) {
       if (blend?.samples) {
         // 1か所だけで中間の絵も要らないなら、重ね描きせずそのまま
         const only = blend.samples.length === 1 && !blend.samples[0].b && blurPx <= 0.05 ? blend.samples[0].a : null;
-        return { image: only || composite(blend.samples), blend: null, composed: !only };
+        return { image: only || await composite(blend.samples), blend: null, composed: !only };
       }
       if (blend?.image && flowInterp) {
-        return { image: flowInterp.interpolate(source, blend.image, blend.alpha), blend: null, composed: true };
+        return { image: await flowInterp.interpolate(source, blend.image, blend.alpha), blend: null, composed: true };
       }
       return { image: source, blend, composed: false };
     },
@@ -128,14 +136,17 @@ export function initInterpUI() {
 
   const update = () => {
     const blur = styleEl?.value === 'motionblur';
-    const flow = ['flow', 'flowown'].includes(interpEl?.value) && !iosLimited();
+    const limited = iosLimited();
+    const flow = ['flow', 'flowown'].includes(interpEl?.value) && !limited;
+    const rife = interpEl?.value === 'rife' && !limited;
     const show = (id, on) => {
       const el = $(id);
       if (el) el.style.display = on ? '' : 'none';
     };
     show('frameMixSettings', !blur && flow);
     show('motionBlurSettings', blur);
-    show('hdSlowRow', flow);
+    show('rifeModelRow', rife);
+    show('hdSlowRow', flow || rife);
     show('dupToleranceRow', blur && dupEl?.value !== 'off');
   };
 
