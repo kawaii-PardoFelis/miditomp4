@@ -18,6 +18,8 @@ const RIFE_QUALITIES = {
   fast: { label: '速い', maxW: 384 },
   standard: { label: '標準', maxW: 480 },
   fine: { label: '高精細', maxW: 640 },
+  ultra: { label: '超高精細', maxW: 960 },
+  max: { label: '最高精細', maxW: 1280 },
   hd: { label: 'HD', maxW: 0 }
 };
 

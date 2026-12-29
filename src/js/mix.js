@@ -49,7 +49,7 @@ export function describeInterpSettings(s, interpMode) {
   }
   const f = s.flow;
   const r = s.rife || {};
-  const qLabels = { fast: '速い', standard: '標準', fine: '高精細', hd: 'HD' };
+  const qLabels = { fast: '速い', standard: '標準', fine: '高精細', ultra: '超高精細', max: '最高精細', hd: 'HD' };
   const extra = interpMode === 'flow'
     ? `・Motion sensitivity ${Math.round(f.sensitivity * 100)}・Smooth ${Math.round(f.smooth * 100)}${f.hd ? '・HD slow' : ''}`
     : interpMode === 'rife'
