@@ -415,8 +415,8 @@ export async function generateWithWebCodecs({
     const fx = fxTimeline.next(flip);
 
     // 同じ絵が続くときは描き直さない（動きの途中と、動きが終わった直後は描き直す）
-    // 補間で重ねているときも描き直す（重ねる割合がフレームごとに変わる）
-    if (source && (source !== lastDrawn || flip !== lastFlip || fx || lastFx || blend || lastBlend)) {
+    // 補間時はフレームごとに新しい blend オブジェクトが来るが、終了フリーズでは同じ lastBlend が渡るので再推論を省く
+    if (source && (source !== lastDrawn || flip !== lastFlip || fx || lastFx || blend !== lastBlend)) {
       const mixed = await mixer.resolve(source, blend);
 
       if (mixed.composed && flowDirect && !flip && !fx) {
