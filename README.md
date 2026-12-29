@@ -42,7 +42,7 @@
 - **終了時スタイル**：動画が短い場合の挙動（`フリーズ` / `ループ` / `ノーツに依存`）
 - **イージング（時間制御・動き）**：`Bezier` / `Elastic` / `Step` / `Bounce` / `Noise` / `Write`（手描き）
 - **反転・大島時の動き（FX）**：`Scale` / `Position（横・縦）` / `Rotate` / `ぷるぷる（伸び縮み）` / `不透明度`（プレビュー・復帰時間指定あり）
-- **フレーム補間**：`なし` / `クロスフェード` / `オプティカルフロー（OpenCV / 自前推定）`（`Frame mix` / `Motion blur`、抽出fps、Remove duplicate、HD slow など）
+- **フレーム補間**：`なし` / `クロスフェード` / `AI補間（RIFE・WebGPU推奨）` / `オプティカルフロー（OpenCV / 自前推定）`（`Frame mix` / `Motion blur`、抽出fps、Remove duplicate、HD slow など）
 
 ### 出力・その他
 - 出力設定：解像度（`自動` / `元動画のまま` / `2160` / `1920` / `1280` / `720`）、fps（`30fps` / `60fps`）、終了フリーズ時間
@@ -67,9 +67,18 @@
 - **エンコード・フレーム抽出**  
   `WebCodecs`（H.264 + AAC）および `mp4box.js` + `VideoDecoder` を優先して使用し、非対応環境や失敗時は `MediaRecorder` 等にフォールバックします。
 - **iOS での制限**  
-  メモリ負荷やクラッシュ対策のため、デフォルトでは解像度「自動」が長辺 720px・抽出上限 120 枚になり、オプティカルフロー補間と HD slow は非表示になっています（設定メニューから試験的に解除できます）。
+  メモリ負荷やクラッシュ対策のため、デフォルトでは解像度「自動」が長辺 720px・抽出上限 120 枚になり、AI補間（RIFE）・オプティカルフロー補間と HD slow は非表示になっています（設定メニューから試験的に解除できます）。
 - **外部読み込み**  
-  オプティカルフロー補間で OpenCV エンジンを選択した場合、CDN（`cdn.jsdelivr.net`）から `opencv.js`（約10MB）を読み込みます。また、一部のライブラリは外部 CDN から読み込むため、初回読み込み時はネット接続が必要です。
+  AI補間（RIFE）を選択した場合は、初回のみ ONNX Runtime Web（`cdn.jsdelivr.net`）と RIFE ONNX モデル（`v4.25 lite` 約22MB / `v4.17 lite` 約10MB、`huggingface.co`）を読み込みます（モデルはブラウザにキャッシュされ、2回目以降はオフラインでも利用できます）。オプティカルフロー補間で OpenCV エンジンを選択した場合は `opencv.js`（約10MB）を読み込みます。また、一部のライブラリは外部 CDN から読み込むため、初回読み込み時はネット接続が必要です。
+
+---
+
+## 使用している主な OSS・ライセンス（フレーム補間関連）
+
+- **[Practical-RIFE](https://github.com/hzwer/Practical-RIFE)**（Copyright (c) 2021 hzwer）— MIT License（コード・学習済みモデル）
+  - ONNX 変換モデル：[t9749/rife-4.25-lite-onnx](https://huggingface.co/t9749/rife-4.25-lite-onnx)（MIT License）、[archgod94/tellcue-models](https://huggingface.co/archgod94/tellcue-models)（MIT License）
+- **[ONNX Runtime Web](https://github.com/microsoft/onnxruntime)**（Copyright (c) Microsoft Corporation）— MIT License
+- **[OpenCV.js](https://github.com/opencv/opencv)**（`@techstark/opencv-js`）— Apache-2.0 License
 
 ---
 
