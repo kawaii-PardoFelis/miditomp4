@@ -1,4 +1,4 @@
-import { $, iosLimited } from './util.js';
+import { $, canUseRife, iosLimited } from './util.js';
 import { makeScrub } from './scrub.js';
 
 // ---------------------------------------------------------------
@@ -27,7 +27,7 @@ export function readInterpSettings() {
     },
     rife: {
       model: $('rifeModel')?.value || 'v4.25-lite',
-      hd: $('hdSlow')?.value === 'on' && !iosLimited()
+      quality: $('rifeQuality')?.value || 'standard'
     },
     blur: {
       length: pct('blurLength', 100),
@@ -49,10 +49,11 @@ export function describeInterpSettings(s, interpMode) {
   }
   const f = s.flow;
   const r = s.rife || {};
+  const qLabels = { fast: '速い', standard: '標準', fine: '高精細', hd: 'HD' };
   const extra = interpMode === 'flow'
     ? `・Motion sensitivity ${Math.round(f.sensitivity * 100)}・Smooth ${Math.round(f.smooth * 100)}${f.hd ? '・HD slow' : ''}`
     : interpMode === 'rife'
-      ? `・RIFE ${r.model || 'v4.25-lite'}${r.hd ? '・HD slow' : ''}`
+      ? `・RIFE ${r.model || 'v4.25-lite'}・${qLabels[r.quality] || '標準'}`
       : '';
   return `補間の方式: Frame mix（Remove duplicate ${dup}${extra}）`;
 }
@@ -136,9 +137,8 @@ export function initInterpUI() {
 
   const update = () => {
     const blur = styleEl?.value === 'motionblur';
-    const limited = iosLimited();
-    const flow = ['flow', 'flowown'].includes(interpEl?.value) && !limited;
-    const rife = interpEl?.value === 'rife' && !limited;
+    const flow = ['flow', 'flowown'].includes(interpEl?.value) && !iosLimited();
+    const rife = interpEl?.value === 'rife' && canUseRife();
     const show = (id, on) => {
       const el = $(id);
       if (el) el.style.display = on ? '' : 'none';
@@ -146,7 +146,8 @@ export function initInterpUI() {
     show('frameMixSettings', !blur && flow);
     show('motionBlurSettings', blur);
     show('rifeModelRow', rife);
-    show('hdSlowRow', flow || rife);
+    show('rifeQualityRow', rife);
+    show('hdSlowRow', flow);
     show('dupToleranceRow', blur && dupEl?.value !== 'off');
   };
 

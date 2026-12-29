@@ -1,6 +1,6 @@
 import { Midi } from './vendor.js';
 import { state } from './state.js';
-import { $, AUTO_FRAME_MEMORY_MB, IOS_FRAME_MEMORY_MB, LOOP_TRIM_MARGIN_SECONDS, MAX_FIXED_FPS_FRAMES, MAX_IOS_FRAMES, computeTargetSize, iosLimited, isIOS, log, progressEl, releaseFrames, sourceVideo } from './util.js';
+import { $, AUTO_FRAME_MEMORY_MB, IOS_FRAME_MEMORY_MB, LOOP_TRIM_MARGIN_SECONDS, MAX_FIXED_FPS_FRAMES, MAX_IOS_FRAMES, canUseRife, computeTargetSize, iosLimited, isIOS, log, progressEl, releaseFrames, sourceVideo } from './util.js';
 import { applyMidiTrackNames, buildNoteFramesFromGroups, computeEventClips, computeMaxLoopSeconds, formatTrackDetail, groupNotes, mergeMidiTrackNotes } from './notes.js';
 import { getChops, rangePreview, resetChops, videoFullDuration } from './range.js';
 import { getActiveNotes, getNoteSource, roll, rollBpm, rollStop } from './pianoroll.js';
@@ -730,8 +730,8 @@ $('generateBtn').addEventListener('click', async () => {
       reverseMode,
       speedEase,
       interpolate: frameInterpValue !== 'none',
-      // RIFE / オプティカルフローは iOS 制限中はクロスフェード扱い
-      interpMode: !iosLimited() && frameInterpValue === 'rife'
+      // RIFE は WebGPU 対応の iOS/iPadOS でも利用可。オプティカルフローは iOS 制限中はクロスフェード扱い
+      interpMode: frameInterpValue === 'rife' && canUseRife()
         ? 'rife'
         : ['flow', 'flowown'].includes(frameInterpValue) && !iosLimited()
           ? 'flow'
@@ -912,26 +912,33 @@ $('generateBtn').addEventListener('click', async () => {
 
 initEffectUI();
 
-// AI補間（RIFE）とオプティカルフロー補間は iOS 以外だけ選べる（iOS はメモリと GPU 負荷が重いため）。
-// 設定の「iOS で隠している項目を表示（試験的）」がオンなら iOS でも出す
-const flowOptions = ['frameInterpRife', 'frameInterpFlow', 'frameInterpFlowOwn'].map(id => $(id)).filter(Boolean);
+// AI補間（RIFE）は WebGPU 対応の iOS/iPadOS なら最初から表示。非対応 iOS とオプティカルフローは制限中は隠す。
+// 設定の「iOS で隠している項目を表示（試験的）」がオンなら iOS でもすべて出す
+const rifeOption = $('frameInterpRife');
+const flowOptions = ['frameInterpFlow', 'frameInterpFlowOwn'].map(id => $(id)).filter(Boolean);
 
 function applyIosLimitToInterp() {
   const sel = $('frameInterp');
   if (!sel) return;
-  const limited = iosLimited();
+  const allowRife = canUseRife();
+  const allowFlow = !iosLimited();
   let changed = false;
-  for (const opt of flowOptions) {
-    if (limited && opt.parentNode) {
+
+  const syncOpt = (opt, allow) => {
+    if (!opt) return;
+    if (!allow && opt.parentNode) {
       if (opt.selected) {
         sel.value = 'blend';
         changed = true;
       }
       opt.remove();
-    } else if (!limited && !opt.parentNode) {
+    } else if (allow && !opt.parentNode) {
       sel.appendChild(opt);
     }
-  }
+  };
+
+  syncOpt(rifeOption, allowRife);
+  for (const opt of flowOptions) syncOpt(opt, allowFlow);
   if (changed) sel.dispatchEvent(new Event('change'));
 }
 

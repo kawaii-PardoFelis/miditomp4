@@ -162,6 +162,11 @@ export function iosLimited() {
   return isIOS && !iosUnlocked;
 }
 
+// AI補間（RIFE）が使えるか: iOS 以外、WebGPU 対応の iOS/iPadOS、または試験的解除オン
+export function canUseRife() {
+  return !iosLimited() || (typeof navigator !== 'undefined' && !!navigator.gpu);
+}
+
 export function setIosUnlocked(on) {
   if (iosUnlocked === !!on) return;
   iosUnlocked = !!on;

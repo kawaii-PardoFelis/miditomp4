@@ -11,8 +11,14 @@ import { log } from './util.js';
 
 const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const MODEL_CACHE_NAME = 'miditomp4-rife-v1';
-const INFER_MAX_W = 640;
 const CHW_CACHE_LIMIT = 8;
+
+const RIFE_QUALITIES = {
+  fast: { label: '速い', maxW: 384 },
+  standard: { label: '標準', maxW: 480 },
+  fine: { label: '高精細', maxW: 640 },
+  hd: { label: 'HD', maxW: 0 }
+};
 
 const RIFE_MODELS = {
   'v4.25-lite': {
@@ -271,12 +277,14 @@ function buildFeeds(ort, session, chw0, chw1, padW, padH, t) {
   return feeds;
 }
 
-// opts: { model: 'v4.25-lite' | 'v4.17-lite', hd: boolean }
+// opts: { model: 'v4.25-lite' | 'v4.17-lite', quality: 'fast' | 'standard' | 'fine' | 'hd' }
 export async function createRifeInterpolator(width, height, opts = {}, { onProgress = null, signal = null } = {}) {
   if (typeof document === 'undefined') return null;
 
   const modelId = RIFE_MODELS[opts.model] ? opts.model : 'v4.25-lite';
   const model = RIFE_MODELS[modelId];
+  const qualityId = RIFE_QUALITIES[opts.quality] ? opts.quality : 'standard';
+  const quality = RIFE_QUALITIES[qualityId];
 
   let entry;
   try {
@@ -288,7 +296,7 @@ export async function createRifeInterpolator(width, height, opts = {}, { onProgr
   }
 
   const { ort, session, ep } = entry;
-  const workW = opts.hd ? width : Math.min(width, INFER_MAX_W);
+  const workW = quality.maxW > 0 ? Math.min(width, quality.maxW) : width;
   const workH = Math.max(2, Math.round((workW * height) / width));
   const padW = Math.ceil(workW / model.align) * model.align;
   const padH = Math.ceil(workH / model.align) * model.align;
@@ -444,7 +452,7 @@ export async function createRifeInterpolator(width, height, opts = {}, { onProgr
     return outCanvas;
   }
 
-  const engineName = `${model.label} (${ep.toUpperCase()}${opts.hd ? `・HD ${workW}px` : `・${workW}px`})`;
+  const engineName = `${model.label} (${ep.toUpperCase()}・${quality.label} ${workW}px)`;
 
   return {
     canvas: outCanvas,
