@@ -5,13 +5,14 @@ import { log } from './util.js';
 // 1. 初回のみ ONNX Runtime Web（jsDelivr）と RIFE ONNX モデル（Hugging Face）を取得
 //    取得したモデルバイト列は Cache API（miditomp4-rife-v1）に保存し、2回目以降はオフライン即読込
 // 2. WebGPU を優先し、非対応・初期化失敗時は WASM（単スレッド）へ自動フォールバック
-// 3. HD slow=Off なら最大幅 640px で推論して出力解像度へ拡大描画（速度とメモリの両立）
+// 3. 画質・速さ設定（速い / 標準 / 高精細 / HD）に応じた幅で推論して出力解像度へ描画
+// 4. 省メモリ対策: セッションは1つのみ保持（モデル切替時に release）、モデルバイト列の常駐・複製を避け、
+//    毎フレームの推論テンソルを dispose、終了時にキャンバス領域を解放する
 // 作れないとき（通信失敗・初期化失敗）は null を返し、呼び出し側でクロスフェードへ戻す
 // ---------------------------------------------------------------
 
 const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const MODEL_CACHE_NAME = 'miditomp4-rife-v1';
-const CHW_CACHE_LIMIT = 8;
 
 const RIFE_QUALITIES = {
   fast: { label: '速い', maxW: 384 },
@@ -34,8 +35,8 @@ const RIFE_MODELS = {
 };
 
 let ortPromise = null;
-const memModelCache = new Map();
-const sessionCache = new Map();
+// 同時に複数モデルをメモリに抱えないよう、アクティブなセッションは 1 つだけ保持する
+let activeSession = null;
 
 async function loadOrt() {
   if (!ortPromise) {
@@ -54,33 +55,30 @@ async function loadOrt() {
 }
 
 async function readCachedModel(url) {
-  if (memModelCache.has(url)) return memModelCache.get(url);
   if (typeof caches === 'undefined') return null;
   try {
     const cache = await caches.open(MODEL_CACHE_NAME);
     const res = await cache.match(url);
     if (!res) return null;
-    const ab = await res.arrayBuffer();
-    memModelCache.set(url, ab);
-    return ab;
+    return new Uint8Array(await res.arrayBuffer());
   } catch (_) {
     return null;
   }
 }
 
-async function writeCachedModel(url, ab) {
-  memModelCache.set(url, ab);
+async function writeCachedModel(url, bytes) {
   if (typeof caches === 'undefined') return;
   try {
     const cache = await caches.open(MODEL_CACHE_NAME);
-    await cache.put(url, new Response(ab.slice(0), {
+    await cache.put(url, new Response(bytes, {
       headers: { 'Content-Type': 'application/octet-stream' }
     }));
   } catch (_) {
-    // キャッシュ容量不足や file:// ではメモリキャッシュのみで続行
+    // キャッシュ容量不足や file:// では保存せず続行
   }
 }
 
+// Content-Length があるときは単一バッファへ直接流し込み、DL時のメモリ2倍化を避ける
 async function loadModelBytes(model, onProgress, signal) {
   const cached = await readCachedModel(model.url);
   if (cached) {
@@ -95,18 +93,54 @@ async function loadModelBytes(model, onProgress, signal) {
   if (!res.ok) throw new Error(`モデル取得失敗 HTTP ${res.status}`);
 
   const total = Number(res.headers.get('content-length') || 0);
-  let ab;
+  let bytes;
   if (!res.body) {
-    ab = await res.arrayBuffer();
+    bytes = new Uint8Array(await res.arrayBuffer());
   } else {
     const reader = res.body.getReader();
-    const chunks = [];
+    let direct = total > 0 ? new Uint8Array(total) : null;
+    const chunks = direct ? null : [];
     let loaded = 0;
     let lastReport = 0;
+
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      chunks.push(value);
+
+      if (direct) {
+        if (loaded + value.byteLength <= direct.byteLength) {
+          direct.set(value, loaded);
+        } else {
+          // 想定より大きい応答（圧縮展開など）は通常結合へ切替
+          const fallback = [direct.subarray(0, loaded), value];
+          direct = null;
+          bytes = null;
+          // 残りを chunks 相当で受けるため変数へ移行
+          let chunkBuf = fallback;
+          loaded += value.byteLength;
+          while (true) {
+            const nxt = await reader.read();
+            if (nxt.done) break;
+            chunkBuf.push(nxt.value);
+            loaded += nxt.value.byteLength;
+            const now = performance.now();
+            if (now - lastReport > 200) {
+              lastReport = now;
+              onProgress?.(`${model.label} 取得中… ${(loaded / 1024 / 1024).toFixed(1)}MB`);
+            }
+          }
+          bytes = new Uint8Array(loaded);
+          let off = 0;
+          for (const c of chunkBuf) {
+            bytes.set(c, off);
+            off += c.byteLength;
+          }
+          break;
+        }
+      } else {
+        chunks.push(value);
+      }
+
       loaded += value.byteLength;
       const now = performance.now();
       if (now - lastReport > 200) {
@@ -116,53 +150,81 @@ async function loadModelBytes(model, onProgress, signal) {
         onProgress?.(`${model.label} 取得中… ${mb}${totalStr}`);
       }
     }
-    const merged = new Uint8Array(loaded);
-    let offset = 0;
-    for (const c of chunks) {
-      merged.set(c, offset);
-      offset += c.byteLength;
+
+    if (!bytes) {
+      if (direct) {
+        bytes = loaded === direct.byteLength ? direct : direct.subarray(0, loaded);
+      } else {
+        bytes = new Uint8Array(loaded);
+        let offset = 0;
+        for (const c of chunks) {
+          bytes.set(c, offset);
+          offset += c.byteLength;
+        }
+      }
     }
-    ab = merged.buffer;
   }
 
-  await writeCachedModel(model.url, ab);
-  log(`RIFE補間: ダウンロード完了（${(ab.byteLength / 1024 / 1024).toFixed(1)}MB）`);
-  return ab;
+  // セッション生成とピークメモリが重ならないよう、先に Cache API へ書き終えてから次へ進む
+  await writeCachedModel(model.url, bytes);
+  log(`RIFE補間: ダウンロード完了（${(bytes.byteLength / 1024 / 1024).toFixed(1)}MB）`);
+  return bytes;
+}
+
+async function releaseActiveSession() {
+  if (!activeSession) return;
+  const old = activeSession;
+  activeSession = null;
+  try {
+    await old.session.release?.();
+  } catch (_) {
+    // noop
+  }
 }
 
 async function getSession(model, onProgress, signal) {
-  if (sessionCache.has(model.url)) return sessionCache.get(model.url);
+  if (activeSession?.url === model.url) return activeSession;
+
+  // 別モデルへ切り替えるときは先に前のセッションを解放してメモリを空ける
+  if (activeSession) await releaseActiveSession();
 
   const t0 = performance.now();
   onProgress?.('RIFE補間: ONNX Runtime を読み込み中…');
   const ort = await loadOrt();
   if (signal?.aborted) throw abortError();
 
-  const bytes = await loadModelBytes(model, onProgress, signal);
-  if (signal?.aborted) throw abortError();
+  let bytes = await loadModelBytes(model, onProgress, signal);
+  if (signal?.aborted) {
+    bytes = null;
+    throw abortError();
+  }
 
   const hasWebGPU = typeof navigator !== 'undefined' && !!navigator.gpu;
   const attempts = hasWebGPU ? ['webgpu', 'wasm'] : ['wasm'];
   let lastErr = null;
 
-  for (const ep of attempts) {
-    if (signal?.aborted) throw abortError();
-    try {
-      onProgress?.(`RIFE補間: モデル初期化中（${ep.toUpperCase()}）…`);
-      const session = await ort.InferenceSession.create(new Uint8Array(bytes), {
-        executionProviders: [ep],
-        graphOptimizationLevel: 'all'
-      });
-      const entry = { ort, session, ep };
-      sessionCache.set(model.url, entry);
-      log(`RIFE補間: ${model.label} 準備完了（${ep.toUpperCase()}・${Math.round(performance.now() - t0)}ms）`);
-      return entry;
-    } catch (e) {
-      lastErr = e;
-      log(`RIFE補間: ${ep.toUpperCase()} で初期化できず（${e?.message || e}）`);
+  try {
+    for (const ep of attempts) {
+      if (signal?.aborted) throw abortError();
+      try {
+        onProgress?.(`RIFE補間: モデル初期化中（${ep.toUpperCase()}）…`);
+        const session = await ort.InferenceSession.create(bytes, {
+          executionProviders: [ep],
+          graphOptimizationLevel: 'all'
+        });
+        activeSession = { url: model.url, ort, session, ep };
+        log(`RIFE補間: ${model.label} 準備完了（${ep.toUpperCase()}・${Math.round(performance.now() - t0)}ms）`);
+        return activeSession;
+      } catch (e) {
+        lastErr = e;
+        log(`RIFE補間: ${ep.toUpperCase()} で初期化できず（${e?.message || e}）`);
+      }
     }
+    throw lastErr || new Error('ONNX セッションを作成できませんでした');
+  } finally {
+    // セッション作成後に生バイト列（約10〜22MB）を即座に手放して GC 対象にする
+    bytes = null;
   }
-  throw lastErr || new Error('ONNX セッションを作成できませんでした');
 }
 
 function abortError() {
@@ -277,6 +339,13 @@ function buildFeeds(ort, session, chw0, chw1, padW, padH, t) {
   return feeds;
 }
 
+function disposeTensors(map) {
+  if (!map) return;
+  for (const val of Object.values(map)) {
+    try { val?.dispose?.(); } catch (_) { /* noop */ }
+  }
+}
+
 // opts: { model: 'v4.25-lite' | 'v4.17-lite', quality: 'fast' | 'standard' | 'fine' | 'hd' }
 export async function createRifeInterpolator(width, height, opts = {}, { onProgress = null, signal = null } = {}) {
   if (typeof document === 'undefined') return null;
@@ -300,14 +369,14 @@ export async function createRifeInterpolator(width, height, opts = {}, { onProgr
   const workH = Math.max(2, Math.round((workW * height) / width));
   const padW = Math.ceil(workW / model.align) * model.align;
   const padH = Math.ceil(workH / model.align) * model.align;
+  // 高解像度（HD等）は 1枚あたりの CHW 配列が大きいので保持枚数を絞る
+  const chwLimit = padW * padH > 640 * 480 ? 2 : 4;
 
-  // 入力前処理用の小キャンバス
   const workCanvas = document.createElement('canvas');
   workCanvas.width = workW;
   workCanvas.height = workH;
   const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
 
-  // 推論結果を受け取るキャンバス（workW x workH）と最終出力キャンバス（width x height）
   const inferCanvas = document.createElement('canvas');
   inferCanvas.width = workW;
   inferCanvas.height = workH;
@@ -353,7 +422,7 @@ export async function createRifeInterpolator(width, height, opts = {}, { onProgr
       }
     }
 
-    if (chwCache.size >= CHW_CACHE_LIMIT) {
+    if (chwCache.size >= chwLimit) {
       const oldest = chwCache.keys().next().value;
       chwCache.delete(oldest);
     }
@@ -394,57 +463,63 @@ export async function createRifeInterpolator(width, height, opts = {}, { onProgr
     delete feeds.__altTimeName;
     delete feeds.__altTimeType;
 
-    let results;
+    let results = null;
     try {
-      results = await session.run(feeds);
-    } catch (err) {
-      if (altName) {
-        const fullT = new Float32Array(padW * padH).fill(t);
-        feeds[altName] = makeTypedTensor(ort, fullT, [1, 1, padH, padW], altType);
+      try {
         results = await session.run(feeds);
+      } catch (err) {
+        if (altName) {
+          feeds[altName]?.dispose?.();
+          const fullT = new Float32Array(padW * padH).fill(t);
+          feeds[altName] = makeTypedTensor(ort, fullT, [1, 1, padH, padW], altType);
+          results = await session.run(feeds);
+        } else {
+          throw err;
+        }
+      }
+
+      const outTensor = results[session.outputNames[0]];
+      const dims = outTensor.dims;
+      const outH = dims[dims.length - 2] || padH;
+      const outW = dims[dims.length - 1] || padW;
+      const isF16 = outTensor.type === 'float16';
+      const raw = outTensor.data;
+      const plane = outW * outH;
+
+      let maxVal = 0;
+      const step = Math.max(1, Math.floor(raw.length / 400));
+      for (let i = 0; i < raw.length; i += step) {
+        const v = isF16 ? float16ToFloat32(raw[i]) : raw[i];
+        if (v > maxVal) maxVal = v;
+      }
+      const scale = maxVal > 2.5 ? 1 : 255;
+      const dst = inferImgData.data;
+
+      for (let y = 0; y < workH; y++) {
+        const row = y * outW;
+        const dstRow = y * workW;
+        for (let x = 0; x < workW; x++) {
+          const idx = row + x;
+          const r = (isF16 ? float16ToFloat32(raw[idx]) : raw[idx]) * scale;
+          const g = (isF16 ? float16ToFloat32(raw[plane + idx]) : raw[plane + idx]) * scale;
+          const bl = (isF16 ? float16ToFloat32(raw[2 * plane + idx]) : raw[2 * plane + idx]) * scale;
+          const p = (dstRow + x) * 4;
+          dst[p] = Math.max(0, Math.min(255, Math.round(r)));
+          dst[p + 1] = Math.max(0, Math.min(255, Math.round(g)));
+          dst[p + 2] = Math.max(0, Math.min(255, Math.round(bl)));
+          dst[p + 3] = 255;
+        }
+      }
+
+      inferCtx.putImageData(inferImgData, 0, 0);
+      if (workW === width && workH === height) {
+        outCtx.drawImage(inferCanvas, 0, 0);
       } else {
-        throw err;
+        outCtx.drawImage(inferCanvas, 0, 0, width, height);
       }
-    }
-
-    const outTensor = results[session.outputNames[0]];
-    const dims = outTensor.dims;
-    const outH = dims[dims.length - 2] || padH;
-    const outW = dims[dims.length - 1] || padW;
-    const isF16 = outTensor.type === 'float16';
-    const raw = outTensor.data;
-    const plane = outW * outH;
-
-    let maxVal = 0;
-    const step = Math.max(1, Math.floor(raw.length / 400));
-    for (let i = 0; i < raw.length; i += step) {
-      const v = isF16 ? float16ToFloat32(raw[i]) : raw[i];
-      if (v > maxVal) maxVal = v;
-    }
-    const scale = maxVal > 2.5 ? 1 : 255;
-    const dst = inferImgData.data;
-
-    for (let y = 0; y < workH; y++) {
-      const row = y * outW;
-      const dstRow = y * workW;
-      for (let x = 0; x < workW; x++) {
-        const idx = row + x;
-        const r = (isF16 ? float16ToFloat32(raw[idx]) : raw[idx]) * scale;
-        const g = (isF16 ? float16ToFloat32(raw[plane + idx]) : raw[plane + idx]) * scale;
-        const bl = (isF16 ? float16ToFloat32(raw[2 * plane + idx]) : raw[2 * plane + idx]) * scale;
-        const p = (dstRow + x) * 4;
-        dst[p] = Math.max(0, Math.min(255, Math.round(r)));
-        dst[p + 1] = Math.max(0, Math.min(255, Math.round(g)));
-        dst[p + 2] = Math.max(0, Math.min(255, Math.round(bl)));
-        dst[p + 3] = 255;
-      }
-    }
-
-    inferCtx.putImageData(inferImgData, 0, 0);
-    if (workW === width && workH === height) {
-      outCtx.drawImage(inferCanvas, 0, 0);
-    } else {
-      outCtx.drawImage(inferCanvas, 0, 0, width, height);
+    } finally {
+      disposeTensors(feeds);
+      disposeTensors(results);
     }
 
     stats.ms += performance.now() - t0;
@@ -461,7 +536,6 @@ export async function createRifeInterpolator(width, height, opts = {}, { onProgr
     kind: 'rife',
     isAsync: true,
 
-    // MediaRecorder 録画前の事前推論（同じ (a, b, t) をキャッシュに保存）
     async precomputeFrame(a, b, t) {
       if (!a || !b || a === b) return;
       if (getCachedFrame(a, b, t)) return;
@@ -493,7 +567,18 @@ export async function createRifeInterpolator(width, height, opts = {}, { onProgr
 
     dispose() {
       chwCache.clear();
+      for (const byB of precompCache.values()) {
+        for (const byT of byB.values()) {
+          for (const c of byT.values()) {
+            c.width = 0;
+            c.height = 0;
+          }
+        }
+      }
       precompCache.clear();
+      workCanvas.width = 0; workCanvas.height = 0;
+      inferCanvas.width = 0; inferCanvas.height = 0;
+      outCanvas.width = 0; outCanvas.height = 0;
     }
   };
 }

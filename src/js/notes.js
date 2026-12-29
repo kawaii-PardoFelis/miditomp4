@@ -499,6 +499,29 @@ export function createClipCursor({ clips, eventClips, playMode, shortVideoMode, 
   };
 }
 
+// 実際に中間フレーム補間（前後2フレームの合成）が何回発生するかを事前確認する
+// 等速・早送りしかないのに RIFE ONNX や OpenCV.js を読み込む無駄なメモリ消費・待ち時間を防ぐ
+export function countInterpolatedSamples(cursorOpts) {
+  const { noteFrames = [] } = cursorOpts;
+  const cursor = createClipCursor(cursorOpts);
+  let count = 0;
+  for (let i = 0; i < noteFrames.length; i++) {
+    cursor.startEvent(i);
+    for (let f = 0; f < noteFrames[i]; f++) {
+      const src = cursor.next();
+      const b = cursor.blend();
+      if (b?.samples) {
+        for (const s of b.samples) {
+          if (s.b && s.a !== s.b) count++;
+        }
+      } else if (b?.image && b.image !== src) {
+        count++;
+      }
+    }
+  }
+  return count;
+}
+
 // ---------------------------------------------------------------
 // MIDI トラック名の補完と表示用テキスト
 // ---------------------------------------------------------------

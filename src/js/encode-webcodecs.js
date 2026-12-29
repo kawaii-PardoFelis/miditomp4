@@ -1,6 +1,6 @@
 import { ArrayBufferTarget, Muxer } from './vendor.js';
 import { get2DContext, log, makeCanvas, progressEl, sleep } from './util.js';
-import { computeFlips, computeReverses, createClipCursor } from './notes.js';
+import { computeFlips, computeReverses, countInterpolatedSamples, createClipCursor } from './notes.js';
 import { renderAudioOffline } from './audio.js';
 import { createEffectTimeline, describeEffect, drawSourceFrame } from './effects.js';
 import { createFlowInterpolator } from './flow.js';
@@ -313,7 +313,8 @@ export async function generateWithWebCodecs({
   const keyInterval = Math.max(1, Math.round(fps * 2));
   const frameDurUs = Math.round(1e6 / fps);
 
-  const cursor = createClipCursor({ clips, eventClips, playMode, shortVideoMode, noteFrames, reverses, interpolate, speedEase, mix, fps });
+  const cursorOpts = { clips, eventClips, playMode, shortVideoMode, noteFrames, reverses, interpolate, speedEase, mix, fps };
+  const cursor = createClipCursor(cursorOpts);
   { const s = cursor.speedSummary(); if (s) log(s); }
 
   let outIdx = 0;
@@ -322,9 +323,13 @@ export async function generateWithWebCodecs({
   let lastFx = null;
   let lastBlend = null;
 
-  // AI補間（RIFE）またはオプティカルフロー補間（作れなければ null → クロスフェード）
+  // AI補間（RIFE）またはオプティカルフロー補間（補間が0枚なら読み込まずスキップ、作れなければ null → クロスフェード）
+  const wantHeavyInterp = interpolate && (interpMode === 'rife' || interpMode === 'flow');
+  const interpNeeded = wantHeavyInterp ? countInterpolatedSamples(cursorOpts) : 0;
   let flowInterp = null;
-  if (interpolate && interpMode === 'rife') {
+  if (wantHeavyInterp && interpNeeded === 0) {
+    log(`フレーム補間: 中間フレームが0枚のため${interpMode === 'rife' ? 'RIFE補間' : 'オプティカルフロー'}の読み込みを省略します（等速など中間位置が発生しない設定のため補間しません）`);
+  } else if (interpolate && interpMode === 'rife') {
     flowInterp = await createRifeInterpolator(width, height, mix.rife, {
       onProgress: (text) => { progressEl.textContent = `ステップ3/3: ${text}`; },
       signal
@@ -341,7 +346,7 @@ export async function generateWithWebCodecs({
   const activeInterpMode = flowInterp ? (flowInterp.kind || 'flow') : interpolate ? 'blend' : 'none';
   if (flowInterp?.kind === 'rife') log(`フレーム補間: AI補間（${flowInterp.engine}）`);
   else if (flowInterp) log(`フレーム補間: オプティカルフロー（WebGL2・動き推定: ${flowInterp.engine}）`);
-  else if (interpolate) log('フレーム補間: クロスフェード');
+  else if (interpolate && !(wantHeavyInterp && interpNeeded === 0)) log('フレーム補間: クロスフェード');
   if (interpolate || mix.style === 'motionblur') log(describeInterpSettings(mix, activeInterpMode));
   const mixer = createMixer(width, height, {
     mode: activeInterpMode,
